@@ -194,6 +194,7 @@ async function command(ctx: Ctx) {
     expenses: expenseRows.filter(e => e.day >= from).slice(0, 60),
     expenses_total: expenseRows.filter(e => e.day >= from && e.day <= today).reduce((n, e) => n + e.amount_pence, 0),
     recent_invoices: recentDocs,
+    latest_jobs: await latestJobs(env),
   });
 }
 
@@ -231,6 +232,24 @@ async function deleteCost(ctx: Ctx) {
   await run(ctx.env, "DELETE FROM costs WHERE id = ?", old.id);
   await audit(ctx.env, userOf(ctx).id, "cost.delete", "cost", old.id, { name: old.name });
   return json({ ok: true });
+}
+
+/** The most recently touched jobs, with a cover photo, photo count and hours, for the "Latest jobs" panel. */
+async function latestJobs(env: Ctx["env"]) {
+  const rows = await all<{ id: string; ref: string; title: string; status: string; category: string | null; scheduled_date: string | null; updated_at: string; created_at: string;
+    reg: string | null; make: string | null; model: string | null; year: number | null; customer_name: string | null; photos: number; cover_id: string | null; cover_preview: string | null; seconds: number | null; invoice_id: string | null; invoice_number: string | null; invoice_total: number | null }>(env,
+    `SELECT j.id, j.ref, j.title, j.status, j.category, j.scheduled_date, j.updated_at, j.created_at, v.reg, v.make, v.model, v.year, c.name AS customer_name,
+       (SELECT COUNT(*) FROM job_files f WHERE f.job_id = j.id AND f.kind = 'photo') AS photos,
+       (SELECT f.id FROM job_files f WHERE f.job_id = j.id AND f.kind = 'photo' ORDER BY f.created_at DESC LIMIT 1) AS cover_id,
+       (SELECT f.preview_key FROM job_files f WHERE f.job_id = j.id AND f.kind = 'photo' ORDER BY f.created_at DESC LIMIT 1) AS cover_preview,
+       (SELECT SUM((julianday(COALESCE(t.ended_at, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))) - julianday(t.started_at)) * 86400) FROM time_entries t WHERE t.job_id = j.id) AS seconds,
+       (SELECT d.id FROM documents d WHERE d.job_id = j.id AND d.kind = 'invoice' AND d.status != 'void' ORDER BY d.issue_date DESC LIMIT 1) AS invoice_id,
+       (SELECT d.number FROM documents d WHERE d.job_id = j.id AND d.kind = 'invoice' AND d.status != 'void' ORDER BY d.issue_date DESC LIMIT 1) AS invoice_number,
+       (SELECT d.total_pence FROM documents d WHERE d.job_id = j.id AND d.kind = 'invoice' AND d.status != 'void' ORDER BY d.issue_date DESC LIMIT 1) AS invoice_total
+     FROM jobs j LEFT JOIN vehicles v ON v.id = j.vehicle_id LEFT JOIN customers c ON c.id = j.customer_id
+     WHERE j.status != 'cancelled' ORDER BY j.updated_at DESC LIMIT 10`);
+  return rows.map(({ cover_id, cover_preview, seconds, ...r }) => ({ ...r, hours: Math.round(((seconds ?? 0) / 3600) * 10) / 10,
+    cover_url: cover_id ? `/api/jobs/${r.id}/files/${cover_id}${cover_preview ? "?v=preview" : ""}` : null }));
 }
 
 // ---------- one job's profit, line by line ----------

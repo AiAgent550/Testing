@@ -45,6 +45,8 @@ const b2 = await call(`/api/reports/invoice/${I}`);
 check("breakdown follows the edit", b2.data.totals.expenses === 5200, b2.data.totals);
 const del = await call(`/api/expenses/${general.data.expense.id}`, { method: "DELETE" });
 check("expense deleted", del.status === 200);
+const latest = after.data.latest_jobs.find(j => j.id === J);
+check("job in latest jobs with its invoice", latest && latest.invoice_id === I && latest.reg === "AV54MCC" && latest.invoice_total === 56200, after.data.latest_jobs);
 const missing = await call("/api/reports/invoice/doc_nope");
 check("unknown invoice breakdown is 404", missing.status === 404);
 

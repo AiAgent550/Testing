@@ -1,7 +1,7 @@
 // Command Centre: the business at a glance, built for a big screen (works on a phone too). Earnings, profit,
 // profit per hour per job, job types, makes, hours per person, what's happening right now, unpaid invoices,
 // recent photos and running costs. Everything comes from the same Hub data as the phone app, live.
-import { api, field, h, icon, jobTitle, plate, segmented, sheet, showFieldErrors, t, toast } from "../core.js";
+import { api, chip, field, fmtNumber, h, icon, jobTitle, plate, segmented, sheet, showFieldErrors, t, toast, translatable } from "../core.js";
 import { fmtDay, fmtMoney } from "../send.js";
 
 // Categorical colours for job types (validated for colour-blind separation and 3:1 contrast on the dark panel).
@@ -73,7 +73,7 @@ export async function render(view, { navigate }) {
         card("cc-span-6", t("Expenses"), h("button.btn.small", { type: "button", onclick: () => expenseSheet(null) }, icon("plus"), t("Add expense")), expensesPanel(d.expenses, d.expenses_total)),
         card("cc-span-6", t("Running costs and subscriptions"), h("button.btn.small", { type: "button", onclick: () => costSheet(null) }, icon("plus"), t("Add")), costsPanel(d.costs))),
       h("section.cc-row",
-        card("cc-span-12", t("Latest job photos"), null, photosPanel(d.photos))),
+        card("cc-span-12", t("Latest jobs"), h("a.btn.small.ghost", { href: "#/jobs" }, t("All jobs")), latestJobsPanel(d.latest_jobs || []))),
     );
     clearInterval(tick);
     tick = setInterval(() => { tickClock(); body.querySelectorAll("[data-since]").forEach(el => { el.textContent = since(el.dataset.since); }); }, 1000);
@@ -196,10 +196,95 @@ export async function render(view, { navigate }) {
       h("span", h("strong", dd.number), " ", dd.vehicle_reg ? plate(dd.vehicle_reg) : null, h("span.cc-sub", `${dd.bill_name} · ${fmtDay(dd.issue_date)}`)),
       h("span", { class: dd.overdue ? "cc-bad" : "" }, dd.overdue ? "⚠ " : "", money(dd.total_pence - dd.paid_pence)))));
   }
-  function photosPanel(list) {
-    if (!list.length) return h("p.cc-empty", t("Photos taken on jobs appear here."));
-    return h("div.cc-photos", list.map(p => h("a", { href: `#/jobs/${p.job_id}`, title: `${p.reg || ""} ${p.ref}` }, h("img", { src: p.url, alt: `${p.reg || p.ref}`, loading: "lazy" }), h("span", p.reg || p.ref))));
+  const STATUS = { open: t("Open"), in_progress: t("In progress"), waiting_parts: t("Waiting for parts"), completed: t("Completed"), cancelled: t("Cancelled") };
+  const carName = v => [v?.year, v?.make, v?.model].filter(Boolean).join(" ");
+  const hrs = sec => `${Math.round((sec / 3600) * 10) / 10} h`;
+
+  function latestJobsPanel(list) {
+    if (!list.length) return h("p.cc-empty", t("Jobs show up here as soon as they're created."));
+    return h("div.cc-jobs", list.map(j => {
+      const [color, label] = CAT[j.category || "uncategorised"] || CAT.other;
+      return h("button.cc-jobcard", { type: "button", onclick: () => jobModal(j.id) },
+        h("span.cc-jobcard-img", j.cover_url ? h("img", { src: j.cover_url, alt: "", loading: "lazy" }) : icon("car"), j.photos ? h("b", `${j.photos}`) : null),
+        h("span.cc-jobcard-body",
+          h("span.cc-jobcard-top", j.reg ? plate(j.reg) : null, chip(j.status, STATUS[j.status] || j.status)),
+          h("strong", jobTitle(j.title)),
+          h("span.cc-sub", [carName(j), j.customer_name].filter(Boolean).join(" · ") || j.ref),
+          h("span.cc-jobcard-foot",
+            h("span.cc-type", h("i", { style: `background:${color}` }), t(label)),
+            j.hours ? h("span", `${j.hours} h`) : null,
+            j.invoice_total != null ? h("span", money(j.invoice_total)) : null)));
+    }));
   }
+
+  /** Everything about one job in a big window: car, customer, issue, photos, notes, time, tools, parts, invoice. */
+  async function jobModal(jobId) {
+    let d, w, p;
+    try {
+      [d, w, p] = await Promise.all([api(`/api/jobs/${jobId}`), api(`/api/jobs/${jobId}/workshop`).catch(() => null), api(`/api/jobs/${jobId}/parts`).catch(() => null)]);
+    } catch (err) { return toast(err.message, "bad"); }
+    const j = d.job, v = d.vehicle, c = d.customer;
+    const inv = (data?.recent_invoices || []).find(i => i.job_id === jobId);
+    const [color, label] = CAT[j.category || "uncategorised"] || CAT.other;
+    const kv = (k, val) => val || val === 0 ? h("div.cc-kv", h("span", k), h("span", val)) : null;
+    const box = (title, ...kids) => h("section.cc-jm-box", h("h3", title), ...kids);
+    const photos = d.files.filter(f => f.kind === "photo"), videos = d.files.filter(f => f.kind === "video");
+
+    const content = h("div.cc-jm",
+      h("div.cc-jm-head",
+        j.reg || v?.reg ? plate(v?.reg || j.reg) : null,
+        chip(j.status, STATUS[j.status] || j.status),
+        h("span.cc-type", h("i", { style: `background:${color}` }), t(label)),
+        j.scheduled_date ? h("span.cc-sub", t("Booked in {day}", { day: fmtDay(j.scheduled_date) })) : null,
+        j.assignee_name ? h("span.cc-sub", t("With {name}", { name: j.assignee_name.split(" ")[0] })) : null),
+      h("div.cc-jm-grid",
+        h("div.cc-jm-col",
+          box(t("Car"),
+            v ? h("div.stack", { style: "gap:2px" },
+              h("strong", carName(v) || "–"),
+              kv(t("Colour"), v.colour), kv(t("Fuel"), v.fuel_type), kv(t("Engine"), v.engine_cc ? `${fmtNumber(v.engine_cc)} cc` : null),
+              kv(t("Mileage"), j.mileage ? fmtNumber(j.mileage) : v.last_mileage ? fmtNumber(v.last_mileage) : null),
+              kv(t("MOT until"), v.mot_expiry ? fmtDay(v.mot_expiry) : null)) : h("p.cc-sub", { style: "margin:0" }, t("No car on this job."))),
+          box(t("Customer"),
+            c ? h("div.stack", { style: "gap:2px" }, h("strong", c.name),
+              c.phone ? h("a", { href: `tel:${c.phone}` }, c.phone) : null,
+              c.email ? h("a", { href: `mailto:${c.email}` }, c.email) : null) : h("p.cc-sub", { style: "margin:0" }, t("No customer on this job."))),
+          box(t("Time"),
+            w && w.total_seconds ? h("div.stack", { style: "gap:2px" },
+              h("strong", hrs(w.total_seconds)),
+              w.by_user.map(u => kv(u.name.split(" ")[0], hrs(u.seconds))),
+              w.running_others?.length || w.running_mine ? h("span.cc-live", "● ", t("Timer running")) : null)
+              : h("p.cc-sub", { style: "margin:0" }, t("No time logged yet.")),
+            w?.equipment?.length ? h("p.cc-sub", { style: "margin:8px 0 0" }, t("Tools used"), ": ", w.equipment.map(e => e.name).join(", ")) : null),
+          inv ? box(t("Invoice"),
+            h("div.stack", { style: "gap:6px" },
+              h("strong", inv.number),
+              h("div", { style: "display:flex;gap:8px;flex-wrap:wrap" },
+                h("button.btn.small", { type: "button", onclick: () => { close(); breakdown(inv.id); } }, t("Profit breakdown")),
+                h("button.btn.small.ghost", { type: "button", onclick: () => { close(); navigate(`#/invoices/${inv.id}`); } }, t("Open invoice")))))
+            : null),
+        h("div.cc-jm-col.wide",
+          box(t("What's wrong / what we're doing"),
+            h("strong", jobTitle(j.title)),
+            j.description ? translatable(j.description) : null),
+          photos.length || videos.length ? box(`${t("Photos")} (${photos.length}${videos.length ? ` + ${videos.length} ${t("videos")}` : ""})`,
+            h("div.cc-jm-photos", photos.map(f => h("a", { href: f.url, target: "_blank", rel: "noopener" }, h("img", { src: f.thumb_url || f.url, alt: f.caption || "", loading: "lazy" }))),
+              videos.map(f => h("a.cc-jm-video", { href: f.url, target: "_blank", rel: "noopener" }, icon("play"), h("span", f.filename || t("Video")))))) : null,
+          p && p.parts.length ? box(t("Parts"),
+            h("table.cc-bd-table", h("thead", h("tr", h("th", ""), h("th.num", t("Cost")), h("th.num", t("Charged")))),
+              h("tbody", p.parts.map(x => h("tr", h("td", x.qty !== 1 ? `${x.qty} × ` : "", x.description), h("td.num", money(Math.round(x.qty * x.cost_pence))), h("td.num", money(Math.round(x.qty * x.price_pence))))),
+                h("tr", h("td", h("strong", t("Total"))), h("td.num", money(p.totals.cost_pence)), h("td.num", h("strong", money(p.totals.price_pence)))))),
+            p.waiting?.length ? h("p.cc-sub.cc-warn", { style: "margin:6px 0 0" }, t("{n} supplier invoices waiting to be approved", { n: p.waiting.length })) : null) : null,
+          box(t("Notes"),
+            d.notes.length ? h("div.stack", { style: "gap:10px" }, [...d.notes].reverse().slice(0, 8).map(n => h("div.cc-jm-note",
+              h("span.cc-sub", `${(n.author_name || "").split(" ")[0]} · ${fmtDay(n.created_at.slice(0, 10))}`), translatable(n.body))))
+              : h("p.cc-sub", { style: "margin:0" }, t("No notes yet."))))));
+    const close = sheet(`${j.ref} · ${jobTitle(j.title)}`, content, [
+      h("button.btn.primary", { type: "button", onclick: () => { close(); navigate(`#/jobs/${jobId}`); } }, t("Open full job")),
+    ]);
+    [...document.querySelectorAll(".sheet")].pop()?.classList.add("sheet-wide");
+  }
+
   function costsPanel(costs) {
     const monthly = costs.filter(c => c.active && c.period !== "one_off").reduce((n, c) => n + c.monthly_pence, 0);
     return h("div.stack", { style: "gap:10px" },
