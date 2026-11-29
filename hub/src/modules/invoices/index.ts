@@ -11,6 +11,9 @@ import { addDays, totals, ukToday } from "./money";
 import { DOC_KINDS, INVOICE_STATUSES, QUOTE_STATUSES, documentPdf, getDocument, present, type DocumentRow } from "./service";
 import { formatReg } from "../jobs/service";
 import { jobParts } from "../parts";
+import { draftLabour, labourText } from "./labour";
+import { randomToken, sha256Hex } from "../../lib/crypto";
+import { HttpError } from "../../lib/http";
 
 const LINE_KINDS = ["part", "labour", "other"] as const;
 const MAX_LINES = 80;
@@ -249,12 +252,60 @@ async function prefillFromJob(ctx: Ctx) {
   });
 }
 
+// ---------- labour write-up (AI) ----------
+async function labourDraft(ctx: Ctx) {
+  const raw = (await ctx.body()) as Record<string, unknown>;
+  const { job_id, typed } = parse(raw, { job_id: optional(str({ max: 64 })), typed: optional(str({ max: 3000 })) });
+  const parts = Array.isArray(raw.parts) ? raw.parts.filter((p): p is string => typeof p === "string").map(p => p.slice(0, 200)).slice(0, 60) : [];
+  let vehicle: string | null = null, job: string | null = null, notes: string[] = [], flags: string[] = [];
+  if (job_id) {
+    const j = await first<{ title: string; description: string | null; flags: string; vehicle_id: string | null }>(ctx.env, "SELECT title, description, flags, vehicle_id FROM jobs WHERE id = ?", job_id);
+    if (!j) throw notFound("Job");
+    job = j.title;
+    const v = j.vehicle_id ? await first<{ make: string | null; model: string | null; year: number | null; engine_cc: number | null; fuel_type: string | null }>(ctx.env, "SELECT make, model, year, engine_cc, fuel_type FROM vehicles WHERE id = ?", j.vehicle_id) : null;
+    vehicle = v ? [v.year, v.make, v.model, v.engine_cc ? `${(v.engine_cc / 1000).toFixed(1)}` : null, v.fuel_type].filter(Boolean).join(" ") : null;
+    notes = [j.description, ...(await all<{ body: string }>(ctx.env, "SELECT body FROM job_notes WHERE job_id = ? ORDER BY created_at DESC LIMIT 15", job_id)).map(n => n.body).reverse()].filter((n): n is string => !!n);
+    try { flags = JSON.parse(j.flags || "[]"); } catch { flags = []; }
+    if (!parts.length) parts.push(...(await jobParts(ctx.env, job_id)).map(p => p.description));
+  }
+  if (!job && !typed && !parts.length) throw badRequest("Say what was done, or open this from a job.", { typed: "Required." });
+  const draft = await draftLabour(ctx.env, { vehicle, job, notes, flags, parts, typed: typed ?? null });
+  if (!draft) throw new HttpError(503, "ai_unavailable", "The write-up isn't available right now. Type the work list by hand.");
+  return json({ draft, text: labourText(draft) });
+}
+
+// ---------- private link to the PDF (for WhatsApp) ----------
+const LINK_DAYS = 90;
+async function shareLink(ctx: Ctx) {
+  const doc = await mustGet(ctx);
+  if (doc.status === "void") throw conflict("This document is void. Make a new one instead.");
+  const token = randomToken(24);
+  const expires = new Date(Date.now() + LINK_DAYS * 864e5).toISOString();
+  await run(ctx.env, "UPDATE documents SET share_hash = ?, share_expires = ? WHERE id = ?", await sha256Hex(token), expires, doc.id);
+  await audit(ctx.env, userOf(ctx).id, `${doc.kind}.link`, "document", doc.id, { expires });
+  return json({ url: `${ctx.env.APP_ORIGIN}/i/${token}`, expires });
+}
+
+async function publicPdf(ctx: Ctx) {
+  const token = ctx.params.token;
+  if (!/^[0-9a-f]{48}$/.test(token)) return new Response("Not found", { status: 404 });
+  const row = await first<{ id: string; share_expires: string | null }>(ctx.env, "SELECT id, share_expires FROM documents WHERE share_hash = ? AND status != 'void'", await sha256Hex(token));
+  if (!row || !row.share_expires || row.share_expires < now()) return new Response("This link has expired. Ask Curve Performance (07734 272203) for a new one.", { status: 404, headers: { "content-type": "text/plain; charset=utf-8" } });
+  const out = await documentPdf(ctx.env, row.id);
+  if (!out) return new Response("Not found", { status: 404 });
+  const ascii = out.filename.replace(/[^\x20-\x7e]/g, "_");
+  return new Response(out.bytes, { headers: { "content-type": "application/pdf", "cache-control": "private, no-store", "x-robots-tag": "noindex", "content-disposition": `inline; filename="${ascii}"` } });
+}
+
 const invoices: Module = {
   name: "invoices",
   register(r) {
     r.get("/api/documents", list);
     r.post("/api/documents", create);
     r.get("/api/documents/prefill/:jobId", prefillFromJob);
+    r.post("/api/documents/labour-draft", labourDraft);
+    r.post("/api/documents/:id/link", shareLink);
+    r.get("/i/:token", publicPdf, "public");
     r.get("/api/documents/:id", read);
     r.patch("/api/documents/:id", update);
     r.delete("/api/documents/:id", remove);

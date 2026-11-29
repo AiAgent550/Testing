@@ -11,18 +11,20 @@ import type { Env } from "../../lib/env";
  *   translate    - translating customer and staff text between English and Polish: Claude Haiku 5.5
  *   invoices     - reading supplier parts invoices (PDF) into lines and prices: Claude Opus 5.5 (money, so accuracy first;
  *                  about 1-2p per invoice at low effort)
+ *   writeup      - writing the labour section of an invoice (and translating Polish notes): Claude Opus 5.5
  */
 export const AI_MODELS = {
   triage: "claude-haiku-5-5",
   suggestions: "claude-sonnet-5-5",
   translate: "claude-haiku-5-5",
   invoices: "claude-opus-5-5",
+  writeup: "claude-opus-5-5",
 } as const;
 export type AiTask = keyof typeof AI_MODELS;
 
 // Server-side refusal fallback is available for Claude Sonnet 5.5 (default form) but not for
 // Claude Haiku 5.5; a declined Haiku request returns null and the caller's rules take over.
-const SUPPORTS_FALLBACK = new Set<string>([AI_MODELS.suggestions, AI_MODELS.invoices]);
+const SUPPORTS_FALLBACK = new Set<string>([AI_MODELS.suggestions, AI_MODELS.invoices, AI_MODELS.writeup]);
 
 export const aiAvailable = (env: Env) => !!env.ANTHROPIC_API_KEY;
 

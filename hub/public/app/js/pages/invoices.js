@@ -3,7 +3,7 @@
 //   #/invoices                       list
 //   #/invoices/<id>                  one invoice or quote
 //   #/invoices/new/<invoice|quote>[/<jobId>]
-import { api, chip, empty, field, h, icon, loading, pageHead, segmented, showFieldErrors, t, toast } from "../core.js";
+import { api, chip, empty, field, h, icon, loading, pageHead, segmented, sheet, showFieldErrors, t, toast } from "../core.js";
 import { docChip, fmtDay, fmtMoney, fromPence, sendSheet, toPence } from "../send.js";
 
 let listKind = "invoice", listFilter = "open";
@@ -128,8 +128,18 @@ async function renderEditor(view, id, { kind, jobId, navigate }) {
       drawTotals();
     } });
     const remove = h("button.btn.small.ghost", { type: "button", disabled: locked, "aria-label": t("Remove line"), onclick: () => { lines.splice(i, 1); drawLines(); } }, "×");
+    // Labour: a title, then the work carried out (one per line) - printed as bullet points under the title.
+    let top = desc;
+    if (l.kind === "labour") {
+      const [head, ...rest] = String(l.description || "").split("\n");
+      const title = h("input.input", { value: head, maxlength: 160, disabled: locked, placeholder: t("e.g. Timing belt and water pump replacement, Audi A3 2.0 TDI") });
+      const work = h("textarea.input", { rows: Math.max(3, rest.length + 1), disabled: locked, style: "min-height:90px", placeholder: t("Work carried out, one per line") }, rest.map(r => r.replace(/^[•\-–]\s*/, "")).join("\n"));
+      const sync = () => { l.description = [title.value.trim(), ...work.value.split("\n").map(x => x.trim()).filter(Boolean).map(x => `\u2022 ${x}`)].join("\n"); };
+      title.addEventListener("input", sync); work.addEventListener("input", sync);
+      top = h("div.stack", { style: "gap:6px" }, title, work);
+    }
     return h("div", { style: "display:grid;gap:8px;padding:12px;border:1px solid var(--line);border-radius:12px;background:var(--raise)" },
-      h("div", { style: "display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px" }, desc, remove),
+      h("div", { style: "display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:start" }, top, remove),
       h("div", { style: "display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr) minmax(0,1fr);gap:8px" },
         h("label.field", h("span", t("Type")), kindSel),
         h("label.field", h("span", t("Qty")), qty),
@@ -142,9 +152,54 @@ async function renderEditor(view, id, { kind, jobId, navigate }) {
     linesBox.replaceChildren(lines.map(lineEditor),
       locked ? null : h("div", { style: "display:flex;flex-wrap:wrap;gap:8px" },
         h("button.btn.small", { type: "button", onclick: () => { lines.push({ kind: "part", description: "", qty: 1, unit: null, unit_pence: null }); drawLines(); linesBox.querySelectorAll("input")[Math.max(0, linesBox.querySelectorAll("input").length - 6)]?.focus(); } }, icon("plus"), t("Add part")),
-        h("button.btn.small", { type: "button", onclick: () => { lines.push({ kind: "labour", description: t("Labour"), qty: 1, unit: null, unit_pence: null }); drawLines(); } }, icon("plus"), t("Add labour"))));
+        h("button.btn.small", { type: "button", onclick: () => { lines.push({ kind: "labour", description: t("Labour"), qty: 1, unit: null, unit_pence: null }); drawLines(); } }, icon("plus"), t("Add labour")),
+        h("button.btn.small.primary", { type: "button", onclick: writeUpLabour }, icon("spark"), t("Write up labour"))));
     drawTotals();
   }
+  /** AI write-up: from the job, its parts and what the mechanic types (English or Polish), a professional
+   *  English title and work list, plus a common-sense range of hours. The price stays the mechanic's call. */
+  function writeUpLabour() {
+    let rate = 55;
+    try { rate = Number(localStorage.getItem("labour-rate")) || 55; } catch {}
+    const typed = h("textarea.input", { rows: 4, maxlength: 3000, placeholder: t("What was done? English or Polish is fine. Leave empty to use the job's notes and parts.") });
+    const rateIn = h("input.input", { inputmode: "decimal", value: String(rate), style: "max-width:110px" });
+    const out = h("div.stack", { style: "gap:8px" });
+    const go = h("button.btn.primary", { type: "button" }, icon("spark"), t("Write it"));
+    const use = h("button.btn", { type: "button", hidden: true }, t("Use this"));
+    let result = null;
+    go.addEventListener("click", async () => {
+      go.disabled = true; go.replaceChildren(h("span.spinner"), t("Writing…"));
+      try {
+        const parts = lines.filter(x => x.kind === "part" && x.description.trim()).map(x => `${x.description}${x.qty && x.qty !== 1 ? ` x${x.qty}` : ""}`);
+        const res = await api("/api/documents/labour-draft", { method: "POST", body: { job_id: doc.job_id || undefined, typed: typed.value.trim() || undefined, parts } });
+        result = res;
+        const r = Number(String(rateIn.value).replace(",", ".")) || 0;
+        try { localStorage.setItem("labour-rate", String(r)); } catch {}
+        const d = res.draft;
+        out.replaceChildren(
+          h("strong", d.title),
+          h("ul", { style: "margin:0;padding-left:18px;display:grid;gap:3px" }, d.work.map(w => h("li", w))),
+          d.hours_low ? h("p.hint", { style: "margin:0" }, t("Typical time: {low}–{high} h, about {plow}–{phigh} at {rate}/h. Your call.", {
+            low: d.hours_low, high: d.hours_high ?? d.hours_low, plow: fmtMoney(Math.round(d.hours_low * r * 100)), phigh: fmtMoney(Math.round((d.hours_high ?? d.hours_low) * r * 100)), rate: fmtMoney(r * 100) })) : null,
+          d.note ? h("p.muted.small", { style: "margin:0" }, `⚠ ${d.note}`) : null);
+        use.hidden = false;
+      } catch (err) { toast(err.message, "bad"); }
+      go.disabled = false; go.replaceChildren(icon("spark"), t("Write it again"));
+    });
+    use.addEventListener("click", () => {
+      if (!result) return;
+      const existing = lines.find(x => x.kind === "labour");
+      if (existing) existing.description = result.text;
+      else lines.push({ kind: "labour", description: result.text, qty: 1, unit: null, unit_pence: null });
+      close(); drawLines(); toast(t("Labour written up. Set the price."));
+    });
+    const close = sheet(t("Write up labour"), h("div.stack", { style: "gap:12px" },
+      h("p.muted.small", { style: "margin:0" }, t("Uses the job, its notes and the parts on this invoice. Always written in English for the customer.")),
+      field(t("What was done"), typed),
+      h("label", { style: "display:flex;align-items:center;gap:10px" }, h("span.muted.small", t("Your hourly rate £")), rateIn),
+      out), [use, go]);
+  }
+
   function drawTotals() {
     const sum = k => lines.filter(l => !k || l.kind === k).reduce((n, l) => n + Math.round((l.qty || 0) * (l.unit_pence || 0)), 0);
     const total = sum();
@@ -213,6 +268,19 @@ async function renderEditor(view, id, { kind, jobId, navigate }) {
       if (saved.job_id) job = await api(`/api/jobs/${encodeURIComponent(saved.job_id)}`).catch(() => null);
       sendSheet({ purpose, job, doc: saved, onSent: () => renderEditor(view, doc.id, { navigate }) });
     }, "btn primary"),
+    locked ? null : act(t("WhatsApp"), "phone", async () => {
+      const saved = await save({ quiet: true });
+      const phone = String(saved.bill_phone || "").replace(/[^\d+]/g, "").replace(/^\+/, "").replace(/^0/, "44");
+      const { url } = await api(`/api/documents/${encodeURIComponent(doc.id)}/link`, { method: "POST" });
+      const first = String(saved.bill_name || "").trim().split(/\s+/)[0];
+      const pounds = `£${((isInvoice ? saved.balance_pence : saved.total_pence) / 100).toFixed(2)}`;
+      const car = [saved.vehicle_desc, saved.vehicle_reg].filter(Boolean).join(" ");
+      const text = isInvoice
+        ? `Hi${first ? ` ${first}` : ""}, your ${car || "car"} is ready 👍\n\nInvoice ${saved.number}: ${pounds}\n${url}\n\nBank transfer:\nM&K Auto Services Limited\nSort code: 23-01-63\nAccount: 90529838\nReference: ${saved.number}\n\nAny questions, just give me a shout.\nCurve Performance · 07734 272203`
+        : `Hi${first ? ` ${first}` : ""}, here's your quote ${saved.number} for ${car || "your car"}: ${pounds}\n${url}\n\nJust reply here to book in.\nCurve Performance · 07734 272203`;
+      // Opens WhatsApp on the phone with the message typed; the link opens the PDF for the customer.
+      location.href = `https://wa.me/${phone && phone.length >= 10 ? phone : ""}?text=${encodeURIComponent(text)}`;
+    }),
     h("a.btn", { href: `/api/documents/${encodeURIComponent(doc.id)}/pdf`, target: "_blank", rel: "noopener" }, icon("invoice"), t("View PDF")),
     h("a.btn", { href: `/api/documents/${encodeURIComponent(doc.id)}/pdf?download=1` }, t("Download")),
     isInvoice && !locked && doc.status !== "paid" ? act(t("Mark paid"), null, () => setStatus("paid", t("Marked as paid."))) : null,

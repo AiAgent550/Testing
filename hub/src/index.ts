@@ -19,7 +19,7 @@ async function handle(req: Request, env: Env, exec: ExecutionContext): Promise<R
   const url = new URL(req.url);
   const path = url.pathname;
 
-  if (path.startsWith("/api/") || path.startsWith("/r/")) return router.handle(req, env, exec); // /r/: customer photo links
+  if (path.startsWith("/api/") || path.startsWith("/r/") || path.startsWith("/i/")) return router.handle(req, env, exec); // /r/: customer photo links, /i/: invoice PDF links
   if (path === "/") return Response.redirect(new URL("/app/", url).toString(), 302);
 
   if (path === "/app" || path.startsWith("/app/")) {

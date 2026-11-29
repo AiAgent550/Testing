@@ -103,6 +103,16 @@ check("marked paid", paid.data.document.status === "paid" && paid.data.document.
 const reopen = await call(`/api/documents/${I}`, { method: "PATCH", body: { paid_pence: 5000 } });
 check("lowering the payment re-opens it", reopen.data.document.status === "sent", reopen.data.document.status);
 
+// ---- WhatsApp link to the PDF, labour write-up ----
+const link = await call(`/api/documents/${I}/link`, { method: "POST" });
+check("private PDF link made", link.status === 200 && /\/i\/[0-9a-f]{48}$/.test(link.data.url), link.data);
+const pub = await anon(new URL(link.data.url).pathname);
+check("PDF opens from the link without signing in", pub.status === 200 && pub.res.headers.get("content-type") === "application/pdf", pub.status);
+const badLink = await anon("/i/" + "0".repeat(48));
+check("unknown PDF link refused", badLink.status === 404);
+const draft = await call("/api/documents/labour-draft", { method: "POST", body: { job_id: J, typed: "Wymiana rozrządu" } });
+check("labour write-up answers (503 locally without AI)", draft.status === 503 || draft.status === 200, draft.status);
+
 // ---- clean-up of files ----
 const delVid = await call(`/api/jobs/${J}/files/${vid.data.file.id}`, { method: "DELETE" });
 check("video deleted", delVid.status === 200);

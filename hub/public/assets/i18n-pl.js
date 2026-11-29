@@ -911,6 +911,23 @@ export const PL = {
   "Only PDF invoices can be read.": "Odczytać można tylko faktury PDF.",
   "Not a PDF.": "To nie jest PDF.",
   "Add to job": "Dodaj do zlecenia", "Added": "Dodano", "Edit lines or markup": "Edytuj pozycje lub marżę",
+  // ---------- labour write-up, WhatsApp ----------
+  "e.g. Timing belt and water pump replacement, Audi A3 2.0 TDI": "np. Timing belt and water pump replacement, Audi A3 2.0 TDI",
+  "Work carried out, one per line": "Wykonane prace, każda w nowej linii (po angielsku dla klienta)",
+  "Write up labour": "Opisz robociznę",
+  "What was done? English or Polish is fine. Leave empty to use the job's notes and parts.": "Co zostało zrobione? Możesz pisać po polsku. Zostaw puste, żeby użyć notatek i części ze zlecenia.",
+  "Write it": "Napisz",
+  "Use this": "Użyj tego",
+  "Writing…": "Piszę…",
+  "Typical time: {low}–{high} h, about {plow}–{phigh} at {rate}/h. Your call.": "Typowy czas: {low}–{high} h, czyli około {plow}–{phigh} przy {rate}/h. Decyzja należy do Ciebie.",
+  "Write it again": "Napisz ponownie",
+  "Labour written up. Set the price.": "Robocizna opisana. Ustaw cenę.",
+  "Uses the job, its notes and the parts on this invoice. Always written in English for the customer.": "Korzysta ze zlecenia, notatek i części na tej fakturze. Zawsze pisane po angielsku dla klienta.",
+  "What was done": "Co zostało zrobione",
+  "Your hourly rate £": "Twoja stawka za godzinę £",
+  "WhatsApp": "WhatsApp",
+  "Say what was done, or open this from a job.": "Napisz, co zostało zrobione, albo otwórz to ze zlecenia.",
+  "The write-up isn't available right now. Type the work list by hand.": "Opis jest teraz niedostępny. Wpisz listę prac ręcznie.",
 };
 
 // Server messages with variable parts. $1, $2 are the captured parts; a captured part that is itself
