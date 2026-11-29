@@ -910,6 +910,7 @@ export const PL = {
   "PDFs can be up to 15 MB.": "PDF może mieć maksymalnie 15 MB.",
   "Only PDF invoices can be read.": "Odczytać można tylko faktury PDF.",
   "Not a PDF.": "To nie jest PDF.",
+  "Add to job": "Dodaj do zlecenia", "Added": "Dodano", "Edit lines or markup": "Edytuj pozycje lub marżę",
 };
 
 // Server messages with variable parts. $1, $2 are the captured parts; a captured part that is itself

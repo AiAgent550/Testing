@@ -458,14 +458,38 @@ async function renderDetail(view, id, { navigate, refreshCounts }) {
       partsBox.replaceChildren(
         h("div", { style: "display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap" }, sectionTitle(t("Parts"), "box"),
           h("button.btn.small", { type: "button", onclick: addPartSheet }, icon("plus"), t("Add part"))),
-        p.waiting.length ? h("a.hint", { href: `#/parts/${encodeURIComponent(p.waiting[0].id)}`, style: "display:block;text-decoration:none" },
-          tn(p.waiting.length, "{n} supplier invoice waiting for approval for this job.|{n} supplier invoices waiting for approval for this job.")) : null,
+        p.invoices.map(inv => supplierInvoiceCard(inv)),
         rows.length ? h("div.list", rows) : h("p.muted.small", { style: "margin:0" }, t("No parts yet. Supplier invoices sent to parts@ land here once approved.")),
         rows.length ? h("p", { style: "margin:0;display:flex;gap:14px;flex-wrap:wrap;font-size:14px" },
           h("span.muted", `${t("Cost")} ${fmtMoney(p.totals.cost_pence)}`),
           h("strong", `${t("Price")} ${fmtMoney(p.totals.price_pence)}`),
           h("span", { style: "color:var(--good)" }, `${t("Profit")} ${fmtMoney(p.totals.profit_pence)}`)) : null);
     } catch (err) { partsBox.replaceChildren(h("p.hint", err.message)); }
+  }
+  /** One supplier invoice on the job: its lines, the PDF, and (if not added yet) one tap to add it. */
+  function supplierInvoiceCard(inv) {
+    const waiting = inv.status !== "approved";
+    const lines = inv.lines.filter(l => !l.backordered && l.cost_total_pence !== 0);
+    const add = h("button.btn.primary.small", { type: "button", onclick: async () => {
+      add.disabled = true;
+      try {
+        const { added } = await api(`/api/parts/${encodeURIComponent(inv.id)}/approve`, { method: "POST", body: { job_id: id } });
+        toast(tn(added, "{n} part added to the job.|{n} parts added to the job."));
+        refreshCounts?.(); loadParts();
+      } catch (err) { toast(err.message, "bad"); add.disabled = false; }
+    } }, icon("plus"), t("Add to job"));
+    return h("div", { style: `display:grid;gap:8px;padding:12px 14px;border-radius:12px;border:1px solid ${waiting ? "color-mix(in srgb, var(--led) 50%, var(--line))" : "var(--line)"};background:${waiting ? "rgba(191,227,255,.05)" : "transparent"}` },
+      h("div", { style: "display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap" },
+        h("strong", [inv.supplier, inv.supplier_ref].filter(Boolean).join(" · ") || t("Supplier invoice")),
+        chip(waiting ? "queued" : "sent", waiting ? t("To approve") : t("Added"))),
+      h("span.muted.small", [inv.doc_date ? fmtDay(inv.doc_date) : null, inv.total_pence != null ? `${t("Invoice total (incl. VAT): {total}", { total: fmtMoney(inv.total_pence) })}` : null].filter(Boolean).join(" · ")),
+      waiting ? h("ul", { style: "margin:0;padding-left:18px;display:grid;gap:2px;font-size:14px" },
+        lines.map(l => h("li", `${l.customer_description}${l.qty !== 1 ? ` ×${l.qty}` : ""} · ${fmtMoney(l.cost_total_pence)} → ${fmtMoney(Math.round(l.cost_total_pence * 1.12))}`))) : null,
+      inv.error ? h("p.hint", { style: "margin:0" }, inv.error) : null,
+      h("div", { style: "display:flex;gap:8px;flex-wrap:wrap" },
+        inv.pdf_url ? h("a.btn.small", { href: inv.pdf_url, target: "_blank", rel: "noopener" }, icon("invoice"), t("Open PDF")) : null,
+        waiting ? add : null,
+        waiting ? h("a.btn.small.ghost", { href: `#/parts/${encodeURIComponent(inv.id)}` }, t("Edit lines or markup")) : null));
   }
   function addPartSheet() {
     const desc = h("input.input", { name: "description", maxlength: 200, placeholder: t("e.g. Engine oil 5W-30 (5 L)") });
@@ -552,10 +576,10 @@ async function renderDetail(view, id, { navigate, refreshCounts }) {
         customerCard,
         vehicleCard,
         issueCard,
+        h("section.card.stack", partsBox),
         h("section.card.stack", statusBox),
         scheduleCard,
         h("section.card.stack", h("h2.h2", t("Job details")), field(t("Assigned to"), assignee), carForm),
-        h("section.card.stack", partsBox),
         h("section.card.stack", moneyBox),
       ),
       h("div.stack",

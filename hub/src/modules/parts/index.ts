@@ -209,8 +209,10 @@ export async function jobParts(env: Env, jobId: string): Promise<(JobPartRow & {
 async function listJobParts(ctx: Ctx) {
   const parts = await jobParts(ctx.env, ctx.params.id);
   const cost = parts.reduce((n, p) => n + p.cost_pence * p.qty, 0), price = parts.reduce((n, p) => n + Math.round(p.price_pence * p.qty), 0);
-  const waiting = await all(ctx.env, "SELECT id, supplier, supplier_ref, total_pence, status FROM supplier_invoices WHERE job_id = ? AND status IN ('pending','unmatched')", ctx.params.id);
-  return json({ parts, totals: { cost_pence: cost, price_pence: price, profit_pence: price - cost }, waiting });
+  // Supplier invoices for this job: waiting ones (to check against the PDF and add) and ones already added.
+  const invoices = (await all<SupplierInvoiceRow>(ctx.env,
+    "SELECT * FROM supplier_invoices WHERE job_id = ? AND status IN ('pending','unmatched','approved') ORDER BY created_at DESC", ctx.params.id)).map(present);
+  return json({ parts, totals: { cost_pence: cost, price_pence: price, profit_pence: price - cost }, invoices, waiting: invoices.filter(i => i.status !== "approved") });
 }
 
 async function addJobPart(ctx: Ctx) {
