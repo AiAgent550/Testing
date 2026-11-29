@@ -8,6 +8,7 @@ import { Router } from "./lib/router";
 import { withSecurityHeaders } from "./lib/http";
 import { loadSession } from "./lib/session";
 import { modules } from "./modules";
+import { handlePartsEmail } from "./modules/parts";
 
 const router = new Router();
 for (const m of modules) m.register(router);
@@ -37,6 +38,10 @@ async function handle(req: Request, env: Env, exec: ExecutionContext): Promise<R
 export default {
   async fetch(req: Request, env: Env, exec: ExecutionContext): Promise<Response> {
     return withSecurityHeaders(await handle(req, env, exec));
+  },
+  /** Email routed to the Worker by Cloudflare Email Routing: parts@ (supplier invoices). */
+  async email(message: ForwardableEmailMessage, env: Env, exec: ExecutionContext): Promise<void> {
+    await handlePartsEmail(message, env, exec);
   },
   async scheduled(controller: ScheduledController, env: Env, exec: ExecutionContext): Promise<void> {
     for (const m of modules) {

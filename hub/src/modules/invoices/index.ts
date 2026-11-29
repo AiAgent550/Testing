@@ -10,6 +10,7 @@ import { email, isoDate, nullable, oneOf, optional, parse, str } from "../../lib
 import { addDays, totals, ukToday } from "./money";
 import { DOC_KINDS, INVOICE_STATUSES, QUOTE_STATUSES, documentPdf, getDocument, present, type DocumentRow } from "./service";
 import { formatReg } from "../jobs/service";
+import { jobParts } from "../parts";
 
 const LINE_KINDS = ["part", "labour", "other"] as const;
 const MAX_LINES = 80;
@@ -243,6 +244,8 @@ async function prefillFromJob(ctx: Ctx) {
     bill_phone: c?.phone ? (c.phone.startsWith("+44") ? "0" + c.phone.slice(3) : c.phone) : null,
     vehicle_reg: v?.reg ? formatReg(v.reg) : null,
     vehicle_desc: v ? [v.year, v.make, v.model].filter(Boolean).join(" ") || null : null,
+    // Approved parts on the job (cost incl. VAT + markup) start the invoice's lines.
+    lines: (await jobParts(ctx.env, job.id)).map(p => ({ kind: "part", description: p.description, qty: p.qty, unit: null, unit_pence: p.price_pence, cost_pence: p.cost_pence, markup_pct: p.markup_pct })),
   });
 }
 

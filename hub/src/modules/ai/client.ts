@@ -9,17 +9,20 @@ import type { Env } from "../../lib/env";
  *   triage       - sorting public comments into leads: Claude Haiku 5.5 (simple classification)
  *   suggestions  - workshop tool suggestions: Claude Sonnet 5.5 (needs real technical judgement)
  *   translate    - translating customer and staff text between English and Polish: Claude Haiku 5.5
+ *   invoices     - reading supplier parts invoices (PDF) into lines and prices: Claude Opus 5.5 (money, so accuracy first;
+ *                  about 1-2p per invoice at low effort)
  */
 export const AI_MODELS = {
   triage: "claude-haiku-5-5",
   suggestions: "claude-sonnet-5-5",
   translate: "claude-haiku-5-5",
+  invoices: "claude-opus-5-5",
 } as const;
 export type AiTask = keyof typeof AI_MODELS;
 
 // Server-side refusal fallback is available for Claude Sonnet 5.5 (default form) but not for
 // Claude Haiku 5.5; a declined Haiku request returns null and the caller's rules take over.
-const SUPPORTS_FALLBACK = new Set<string>([AI_MODELS.suggestions]);
+const SUPPORTS_FALLBACK = new Set<string>([AI_MODELS.suggestions, AI_MODELS.invoices]);
 
 export const aiAvailable = (env: Env) => !!env.ANTHROPIC_API_KEY;
 
@@ -32,6 +35,8 @@ export interface StructuredRequest<T extends z.ZodType> {
   jsonSchema: Record<string, unknown>;
   effort?: "low" | "medium" | "high";
   maxTokens?: number;
+  /** PDFs to read, sent as base64 document blocks before the prompt. */
+  pdfs?: string[];
 }
 
 export interface StructuredResult<T> {
@@ -56,7 +61,15 @@ export async function structured<T extends z.ZodType>(env: Env, req: StructuredR
       model,
       max_tokens: req.maxTokens ?? 4000,
       system: req.system,
-      messages: [{ role: "user", content: req.prompt }],
+      messages: [{
+        role: "user",
+        content: req.pdfs?.length
+          ? [
+            ...req.pdfs.map(data => ({ type: "document" as const, source: { type: "base64" as const, media_type: "application/pdf" as const, data } })),
+            { type: "text" as const, text: req.prompt },
+          ]
+          : req.prompt,
+      }],
       output_config: {
         effort: req.effort ?? "medium",
         format: { type: "json_schema", schema: req.jsonSchema },

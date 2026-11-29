@@ -73,7 +73,8 @@ async function renderEditor(view, id, { kind, jobId, navigate }) {
       bill_name: pre.bill_name || "", bill_email: pre.bill_email, bill_phone: pre.bill_phone, bill_address: null,
       vehicle_reg: pre.vehicle_reg, vehicle_desc: pre.vehicle_desc, po_number: null,
       issue_date: today(), due_date: kind === "quote" ? addDays(today(), 30) : addDays(today(), 7), notes: null, paid_pence: 0,
-      lines: [{ kind: "part", description: "", qty: 1, unit: null, unit_pence: null }, { kind: "labour", description: t("Labour"), qty: 1, unit: null, unit_pence: null }],
+      // Parts approved on the job come in already priced; then a labour line to fill in.
+      lines: [...(pre.lines?.length ? pre.lines : [{ kind: "part", description: "", qty: 1, unit: null, unit_pence: null }]), { kind: "labour", description: t("Labour"), qty: 1, unit: null, unit_pence: null }],
     };
   }
   const isInvoice = doc.kind === "invoice";

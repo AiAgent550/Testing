@@ -122,6 +122,7 @@ const GROUPS = [
   ["jobs_status", N_("Jobs started, completed or cancelled")],
   ["jobs_notes", N_("Notes added to jobs")],
   ["leads", N_("New leads from social media")],
+  ["parts", N_("Parts invoices to approve")],
   ["social", N_("Social posts that didn't publish")],
 ];
 
