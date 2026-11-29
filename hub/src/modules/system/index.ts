@@ -28,14 +28,15 @@ async function health(ctx: Ctx) {
 async function overview(ctx: Ctx) {
   const { env } = ctx;
   const today = new Date().toISOString().slice(0, 10);
-  const [requested, todayBookings, openJobs, newLeads] = await Promise.all([
+  const [requested, todayBookings, openJobs, newLeads, openParts] = await Promise.all([
     first<{ n: number }>(env, "SELECT COUNT(*) AS n FROM bookings WHERE status = 'requested'"),
     first<{ n: number }>(env, "SELECT COUNT(*) AS n FROM bookings WHERE status IN ('confirmed','in_progress') AND substr(scheduled_start, 1, 10) = ?", today),
     first<{ n: number }>(env, "SELECT COUNT(*) AS n FROM jobs WHERE status IN ('open','in_progress','waiting_parts')"),
     first<{ n: number }>(env, "SELECT COUNT(*) AS n FROM leads WHERE status = 'new'"),
+    first<{ n: number }>(env, "SELECT COUNT(*) AS n FROM supplier_invoices WHERE status IN ('pending','unmatched','failed')").catch(() => null),
   ]);
   return json({
-    counts: { requested: requested?.n ?? 0, today: todayBookings?.n ?? 0, openJobs: openJobs?.n ?? 0, newLeads: newLeads?.n ?? 0 },
+    counts: { requested: requested?.n ?? 0, today: todayBookings?.n ?? 0, openJobs: openJobs?.n ?? 0, newLeads: newLeads?.n ?? 0, openParts: openParts?.n ?? 0 },
     user: { name: userOf(ctx).name },
   });
 }

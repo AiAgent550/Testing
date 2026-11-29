@@ -42,7 +42,9 @@ async function signOut() {
 function renderMore() {
   view.replaceChildren(
     h("div.page-head", h("div", h("p.kicker", "Curve Hub"), h("h1.h1.chrome", t("More")))),
-    h("div.list", PAGES.filter(p => !p.tab).map(p => h("a.row", { href: `#/${p.id}` }, h("span.title", t(p.label)), icon("back", "flip")))),
+    h("div.list", PAGES.filter(p => !p.tab).map(p => h("a.row", { href: `#/${p.id}` },
+      h("span.title", { style: "display:flex;gap:10px;align-items:center" }, t(p.label), p.badge && counts[p.badge] ? h("span.chip.info", String(counts[p.badge])) : null),
+      icon("back", "flip")))),
     h("div", { style: "margin-top:20px" }, h("button.btn", { type: "button", onclick: signOut }, icon("logout"), t("Sign out"))),
   );
 }

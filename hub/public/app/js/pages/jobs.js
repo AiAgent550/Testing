@@ -6,7 +6,7 @@ import {
 import { fmtSize, isVideo, uploadPhoto, uploadVideo } from "../media.js";
 import { carName, carSpec, vehiclePanel, vehicleChips } from "../vehicle.js";
 import { dayLong, flagLabel, flagToggles, scheduleFields, scheduleNoteText } from "../schedule.js";
-import { docChip, fmtDay, fmtMoney, sendSheet } from "../send.js";
+import { docChip, fmtDay, fmtMoney, sendSheet, toPence } from "../send.js";
 import { REG_OUTCOME, customerBlock, regField } from "../edit.js";
 
 const STATUS_LABELS = { open: t("Open"), in_progress: t("In progress"), waiting_parts: t("Waiting for parts"), completed: t("Completed"), cancelled: t("Cancelled") };
@@ -158,6 +158,7 @@ async function renderDetail(view, id, { navigate, refreshCounts }) {
   const photosBox = h("div.stack");
   const aiBox = h("div.stack");
   const moneyBox = h("div.stack");
+  const partsBox = h("div.stack");
 
   async function patch(body, okText) {
     const { job } = await api(base, { method: "PATCH", body });
@@ -443,6 +444,51 @@ async function renderDetail(view, id, { navigate, refreshCounts }) {
       sent.length ? [h("h3", { style: "margin:6px 0 0;font:600 13px/1.3 var(--body);color:var(--mist)" }, t("Emails sent")), h("div.list", sent)] : null,
     );
   }
+  // ---- parts used on the job (from approved supplier invoices, or added by hand) ----
+  async function loadParts() {
+    try {
+      const p = await api(`${base}/parts`);
+      const rows = p.parts.map(x => h("div.row",
+        h("span.title", x.description),
+        h("button.btn.small.ghost", { type: "button", "aria-label": t("Remove part"), onclick: async () => {
+          if (!confirm(t("Remove {part} from this job?", { part: x.description }))) return;
+          try { await api(`${base}/parts/${encodeURIComponent(x.id)}`, { method: "DELETE" }); loadParts(); } catch (err) { toast(err.message, "bad"); }
+        } }, "×"),
+        h("span.sub", [x.qty !== 1 ? `${x.qty} ×` : null, `${t("cost")} ${fmtMoney(x.cost_pence * x.qty)}`, `${t("price")} ${fmtMoney(Math.round(x.price_pence * x.qty))}`, x.supplier_ref].filter(Boolean).join(" · "))));
+      partsBox.replaceChildren(
+        h("div", { style: "display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap" }, sectionTitle(t("Parts"), "box"),
+          h("button.btn.small", { type: "button", onclick: addPartSheet }, icon("plus"), t("Add part"))),
+        p.waiting.length ? h("a.hint", { href: `#/parts/${encodeURIComponent(p.waiting[0].id)}`, style: "display:block;text-decoration:none" },
+          tn(p.waiting.length, "{n} supplier invoice waiting for approval for this job.|{n} supplier invoices waiting for approval for this job.")) : null,
+        rows.length ? h("div.list", rows) : h("p.muted.small", { style: "margin:0" }, t("No parts yet. Supplier invoices sent to parts@ land here once approved.")),
+        rows.length ? h("p", { style: "margin:0;display:flex;gap:14px;flex-wrap:wrap;font-size:14px" },
+          h("span.muted", `${t("Cost")} ${fmtMoney(p.totals.cost_pence)}`),
+          h("strong", `${t("Price")} ${fmtMoney(p.totals.price_pence)}`),
+          h("span", { style: "color:var(--good)" }, `${t("Profit")} ${fmtMoney(p.totals.profit_pence)}`)) : null);
+    } catch (err) { partsBox.replaceChildren(h("p.hint", err.message)); }
+  }
+  function addPartSheet() {
+    const desc = h("input.input", { name: "description", maxlength: 200, placeholder: t("e.g. Engine oil 5W-30 (5 L)") });
+    const qty = h("input.input", { name: "qty", inputmode: "decimal", value: "1" });
+    const cost = h("input.input", { name: "cost_pence", inputmode: "decimal", placeholder: "0.00" });
+    const mk = h("input.input", { name: "markup_pct", inputmode: "decimal", value: "12" });
+    const form = h("form.form", { id: "add-part", novalidate: true },
+      field(t("Part"), desc), h("div.form-row", field(t("Qty"), qty), field(t("Our cost each, incl. VAT £"), cost), field(t("Markup %"), mk)));
+    const save = h("button.btn.primary", { type: "submit", form: "add-part" }, t("Add part"));
+    const close = sheet(t("Add part"), form, [save]);
+    form.addEventListener("submit", async e => {
+      e.preventDefault();
+      const c = toPence(cost.value);
+      if (!desc.value.trim()) return showFieldErrors(form, { fields: { description: t("Required.") } });
+      if (c === null) return showFieldErrors(form, { fields: { cost_pence: t("Check this amount.") } });
+      save.disabled = true;
+      try {
+        await api(`${base}/parts`, { method: "POST", body: { description: desc.value.trim(), qty: Number(qty.value.replace(",", ".")) || 1, cost_pence: c, markup_pct: Number(mk.value.replace(",", ".")) || 0 } });
+        close(); toast(t("Part added.")); loadParts();
+      } catch (err) { showFieldErrors(form, err); toast(err.message, "bad"); save.disabled = false; }
+    });
+  }
+
   function openSend(purpose) {
     sendSheet({ purpose, job: d, docs, onSent: loadMoney });
   }
@@ -498,7 +544,7 @@ async function renderDetail(view, id, { navigate, refreshCounts }) {
     );
   }
 
-  drawStatus(); drawNotes(); drawPhotos(); drawAi(); drawMoney(); loadMoney();
+  drawStatus(); drawNotes(); drawPhotos(); drawAi(); drawMoney(); loadMoney(); loadParts();
   view.replaceChildren(
     head,
     h("div.grid-2", { style: "align-items:start" },
@@ -509,6 +555,7 @@ async function renderDetail(view, id, { navigate, refreshCounts }) {
         h("section.card.stack", statusBox),
         scheduleCard,
         h("section.card.stack", h("h2.h2", t("Job details")), field(t("Assigned to"), assignee), carForm),
+        h("section.card.stack", partsBox),
         h("section.card.stack", moneyBox),
       ),
       h("div.stack",
