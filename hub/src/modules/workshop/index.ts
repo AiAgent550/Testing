@@ -42,6 +42,7 @@ export async function jobWorkshop(env: Env, jobId: string, userId: string) {
     total_seconds: [...byUser.values()].reduce((n, b) => n + b.seconds, 0),
     by_user: [...byUser.values()],
     running_mine: entries.find(e => e.user_id === userId && !e.ended_at) ?? null,
+    my_seconds: byUser.get(userId)?.seconds ?? 0, // this person's whole time on the job, running timer included
     running_others: entries.filter(e => e.user_id !== userId && !e.ended_at).map(e => ({ id: e.id, user_name: e.user_name, started_at: e.started_at })),
     equipment: used,
     equipment_fee_pence: used.reduce((n, u) => n + u.fee_pence, 0),

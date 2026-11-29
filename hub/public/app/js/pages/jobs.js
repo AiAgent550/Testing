@@ -457,10 +457,12 @@ async function renderDetail(view, id, { navigate, refreshCounts }) {
     clearInterval(tick);
     const mineRunning = ws.running_mine;
     const live = h("strong", { style: "font:600 28px/1 var(--mono);letter-spacing:.04em" });
-    const base0 = mineRunning ? Math.round((Date.now() - Date.parse(mineRunning.started_at)) / 1000) : 0;
+    // The clock shows your whole time on this job (earlier stretches + the one running), so it carries on after a pause.
+    const base0 = ws.my_seconds || 0;
     const t0 = Date.now();
-    const show = () => { const sec = base0 + Math.round((Date.now() - t0) / 1000); live.textContent = `${String(Math.floor(sec / 3600)).padStart(2, "0")}:${String(Math.floor(sec / 60) % 60).padStart(2, "0")}:${String(sec % 60).padStart(2, "0")}`; };
-    if (mineRunning) { show(); tick = setInterval(show, 1000); }
+    const show = () => { const sec = base0 + (mineRunning ? Math.round((Date.now() - t0) / 1000) : 0); live.textContent = `${String(Math.floor(sec / 3600)).padStart(2, "0")}:${String(Math.floor(sec / 60) % 60).padStart(2, "0")}:${String(sec % 60).padStart(2, "0")}`; };
+    show();
+    if (mineRunning) tick = setInterval(show, 1000);
     const btn = h("button.btn", { type: "button", class: mineRunning ? "" : "primary", style: "min-height:56px;flex:1 1 160px;font-size:13px", onclick: async () => {
       btn.disabled = true;
       try {
@@ -472,7 +474,7 @@ async function renderDetail(view, id, { navigate, refreshCounts }) {
     timerBox.replaceChildren(
       h("div", { style: "display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap" }, sectionTitle(t("Time on this job"), "today"),
         h("button.btn.small.ghost", { type: "button", onclick: addTimeSheet }, icon("plus"), t("Add time"))),
-      h("div", { style: "display:flex;align-items:center;gap:14px;flex-wrap:wrap" }, mineRunning ? live : null, btn),
+      h("div", { style: "display:flex;align-items:center;gap:14px;flex-wrap:wrap" }, mineRunning || base0 ? h("div", { style: "display:grid;gap:2px" }, h("span.muted.small", t("Your time")), live) : null, btn),
       ws.running_others.map(o => h("p.muted.small", { style: "margin:0" }, t("{name} is working on this now.", { name: o.user_name.split(" ")[0] }))),
       h("p", { style: "margin:0;font-size:14px" }, h("strong", t("Total {time}", { time: dur(ws.total_seconds) })),
         ws.by_user.length > 1 ? ` · ${ws.by_user.map(b => `${b.name.split(" ")[0]} ${dur(b.seconds)}`).join(" · ")}` : ""),

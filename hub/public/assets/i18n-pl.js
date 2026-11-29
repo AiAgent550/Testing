@@ -963,6 +963,7 @@ export const PL = {
   "Time entry": "Wpis czasu",
   "Tool": "Urządzenie",
   "Pick a tool from the list.": "Wybierz urządzenie z listy.",
+  "Your time": "Twój czas",
 };
 
 // Server messages with variable parts. $1, $2 are the captured parts; a captured part that is itself
