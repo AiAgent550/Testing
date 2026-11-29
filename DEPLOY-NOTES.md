@@ -25,19 +25,26 @@ Save it with the credential form for `api.cloudflare.com` (stored on the environ
 The account ID is shown on the Cloudflare dashboard's Workers overview (right-hand side); not secret.
 
 ## Deploying
-The Cloudflare token (no expiry) is saved on this cloud environment's secure credential storage for
-`api.cloudflare.com`; the session proxy injects it. Run wrangler with a placeholder token:
+**The Hub deploys itself:** Cloudflare Workers Builds is connected to GitHub (AiAgent550/Testing, branch
+`claude/mk-auto-website-branding-yankzg`, root `/hub`, deploy command
+`npx wrangler d1 migrations apply curve-hub --remote && npx wrangler deploy`). Every push to that branch that
+touches the repo deploys the Hub, migrations included. Don't run `wrangler deploy` from a cloud session.
+
+Why: the Cloudflare token saved on the cloud environment (`api.cloudflare.com`) is injected by the session
+proxy into every request, which breaks wrangler's static-asset uploads (they use their own one-time key).
+The saved token is still fine for API calls (DNS, Email Routing, D1 queries):
 `export CLOUDFLARE_API_TOKEN=proxy-injected CLOUDFLARE_ACCOUNT_ID=4184b93b9c96762f54dd287eb5f392f1`
+
+Checks before pushing:
 ```
 cd hub && npm ci && npm run check            # typecheck + unit tests
 PORT=8799 bash scripts/verify.sh             # end-to-end smoke tests (local)
-npx wrangler d1 migrations apply curve-hub --remote   # only when hub/migrations has something new
-npx wrangler deploy
-cd ../mk-auto && npx wrangler deploy         # website
+# then push: Cloudflare builds and deploys. Website (mk-auto): connect curve-site the same way (root /mk-auto).
 ```
 
 ## Waiting to go live
-Nothing: everything on this branch was deployed on 2026-11-29.
+- Parts@ invoice reader (Hub): goes live with the first Workers Build; then create the routing rule
+  parts@curveperformance.co.uk -> Worker curve-hub.
 
 ## Still to switch on
 - Customer emails from info@: Workers Paid plan ($5/month), then Compute → Email Service → Email Sending →
