@@ -25,6 +25,9 @@ Save it with the credential form for `api.cloudflare.com` (stored on the environ
 The account ID is shown on the Cloudflare dashboard's Workers overview (right-hand side); not secret.
 
 ## Deploying
+The Cloudflare token (no expiry) is saved on this cloud environment's secure credential storage for
+`api.cloudflare.com`; the session proxy injects it. Run wrangler with a placeholder token:
+`export CLOUDFLARE_API_TOKEN=proxy-injected CLOUDFLARE_ACCOUNT_ID=4184b93b9c96762f54dd287eb5f392f1`
 ```
 cd hub && npm ci && npm run check            # typecheck + unit tests
 PORT=8799 bash scripts/verify.sh             # end-to-end smoke tests (local)
@@ -33,13 +36,12 @@ npx wrangler deploy
 cd ../mk-auto && npx wrangler deploy         # website
 ```
 
-## Waiting to go live (committed, not deployed yet)
-- Invoice PDF layout: tighter rows, compact payment box, work-done lists under a line, headings kept with lines.
-- Job title translated with the issue; vehicle details stacked on phones (fixes squeezed Polish labels).
+## Waiting to go live
+Nothing: everything on this branch was deployed on 2026-11-29.
 
 ## Still to switch on
 - Customer emails from info@: Workers Paid plan ($5/month), then Compute → Email Service → Email Sending →
   Onboard Domain → curveperformance.co.uk.
-- Invoices INV-1050 (Sean, HW65 KBU) and INV-1051 (Marcelino Do Rego, YB62 NNR) were made outside the Hub;
-  the Hub's invoice counter is still at 1049, so bump it to 1051 (or enter those two invoices in the Hub) before
-  making the next invoice there.
+- Invoices INV-1050 (Sean, HW65 KBU), INV-1051 (Marcelino Do Rego, YB62 NNR), INV-1052 (Tommy, FE20 USY) and
+  INV-1053 (Kevin, AV54 MCC) were made outside the Hub; the Hub's invoice counter is still at 1049, so move it to
+  1053 (or enter those invoices in the Hub) before making the next invoice there.
