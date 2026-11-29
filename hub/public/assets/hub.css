@@ -365,18 +365,18 @@ html[lang="pl"] .tabbar .nav-item > span:not(.badge) { padding: 0; }
 .cc-head-right { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
 .cc-clock { font: 500 13px/1 var(--mono); letter-spacing: .12em; color: var(--steel); text-transform: uppercase; }
 .cc { display: grid; gap: 16px; }
-.cc-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 158px), 1fr)); gap: 12px; }
-@media (max-width: 640px) { .cc-kpi { min-height: 112px; padding: 14px 14px 40px; } .cc-kpi-value { font-size: 22px; } .cc-chart { height: 200px; } }
-.cc-kpi { position: relative; display: grid; align-content: start; gap: 6px; padding: 18px 18px 46px; min-height: 132px; border: 1px solid var(--line); border-radius: 18px; overflow: hidden;
-  background: radial-gradient(120% 90% at 100% 0%, rgba(191,227,255,.07), transparent 55%), linear-gradient(180deg, #0d1116, #080a0d); }
+.cc-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); gap: 10px; }
+.cc-kpi { position: relative; display: grid; align-content: start; gap: 4px; padding: 12px 14px 30px; min-height: 92px; min-width: 0; border: 1px solid var(--line); border-radius: 14px; overflow: hidden;
+  background: radial-gradient(120% 90% at 100% 0%, rgba(191,227,255,.05), transparent 60%), linear-gradient(180deg, #0d1014, #08090c); }
 .cc-kpi::before { content: ""; position: absolute; inset: 0 0 auto; height: 1px; background: linear-gradient(90deg, transparent, rgba(255,255,255,.14), transparent); }
-.cc-kpi-label { font: 500 11px/1.2 var(--mono); letter-spacing: .18em; text-transform: uppercase; color: var(--steel); }
-.cc-kpi-value { font: 600 clamp(24px, 2vw, 32px)/1.05 var(--display); white-space: nowrap; letter-spacing: .01em; background: var(--chrome-fill); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.cc-kpi-label { font: 500 10px/1.2 var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--steel); }
+.cc-kpi-value { font: 600 clamp(17px, 1.35vw, 22px)/1.3 var(--display); padding-bottom: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; letter-spacing: .01em; background: var(--chrome-fill); -webkit-background-clip: text; background-clip: text; color: transparent; }
 .cc-kpi-value.neg { background: none; color: var(--bad); }
-.cc-kpi-sub { font-size: 12.5px; color: var(--mist); line-height: 1.35; }
-.cc-spark { position: absolute; left: 0; right: 0; bottom: 8px; width: 100%; height: 32px; opacity: .9; }
+.cc-kpi-sub { font-size: 11.5px; color: var(--mist); line-height: 1.35; overflow-wrap: anywhere; }
+@media (max-width: 640px) { .cc-kpi { min-height: 84px; padding: 10px 12px 26px; } .cc-kpi-value { font-size: 18px; } .cc-chart { height: 200px; } }
+.cc-spark { position: absolute; left: 0; right: 0; bottom: 6px; width: 100%; height: 22px; opacity: .9; }
 .cc-row { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 16px; }
-.cc-span-4 { grid-column: span 4; } .cc-span-6 { grid-column: span 6; } .cc-span-8 { grid-column: span 8; }
+.cc-span-4 { grid-column: span 4; } .cc-span-6 { grid-column: span 6; } .cc-span-8 { grid-column: span 8; } .cc-span-12 { grid-column: 1 / -1; }
 @media (max-width: 1199px) { .cc-span-4, .cc-span-6, .cc-span-8 { grid-column: 1 / -1; } }
 @media (min-width: 1200px) and (max-width: 1439px) { .cc-row > .cc-span-4:nth-child(3) { grid-column: 1 / -1; } .cc-row:has(> .cc-span-4:nth-child(3)) > .cc-span-4 { grid-column: span 6; } .cc-row:has(> .cc-span-4:nth-child(3)) > .cc-span-4:nth-child(3) { grid-column: 1 / -1; } }
 .cc-card { display: grid; align-content: start; gap: 14px; min-width: 0; padding: 18px 20px 20px; border: 1px solid var(--line); border-radius: 18px; background: linear-gradient(180deg, #0c0f13, #08090c); }
@@ -434,6 +434,24 @@ html[lang="pl"] .tabbar .nav-item > span:not(.badge) { padding: 0; }
 .cc-photos img { width: 100%; height: 100%; object-fit: cover; transition: transform .4s var(--ease); }
 .cc-photos a:hover img { transform: scale(1.06); }
 .cc-photos span { position: absolute; left: 6px; bottom: 6px; padding: 2px 6px; border-radius: 6px; background: rgba(0,0,0,.65); font: 500 10.5px var(--mono); color: #fff; }
+.cc-bd { display: grid; gap: 16px; }
+.cc-bd-hero { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.cc-bd-hero > div { display: grid; gap: 4px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--raise); min-width: 0; }
+.cc-bd-big { font: 600 22px/1.25 var(--display); color: var(--good); white-space: nowrap; }
+.cc-bd-big.cc-bad { color: var(--bad); }
+.cc-bd-mid { font: 600 18px/1.25 var(--display); color: var(--chrome); white-space: nowrap; }
+.cc-bd-sum { display: grid; gap: 2px; }
+.cc-bd-row { display: flex; justify-content: space-between; gap: 12px; padding: 6px 2px; font-size: 14px; border-bottom: 1px solid #12161c; }
+.cc-bd-row > span:last-child { font-family: var(--mono); white-space: nowrap; text-align: right; }
+.cc-bd-row.neg > span:last-child { color: var(--bad); }
+.cc-bd-row.total { font-weight: 600; border-bottom: 0; border-top: 1px solid var(--line-strong); }
+.cc-bd-row.total > span:last-child { color: var(--good); }
+.cc-bd-group { display: grid; gap: 8px; }
+.cc-bd-group h3 { margin: 0; font: 500 11px/1.2 var(--mono); letter-spacing: .16em; text-transform: uppercase; color: var(--steel); }
+.cc-bd-table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+.cc-bd-table th { font: 500 10px var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--steel); text-align: left; padding: 0 6px 6px; }
+.cc-bd-table td { padding: 6px; border-top: 1px solid #12161c; vertical-align: top; }
+.cc-bd-table .num { text-align: right; font-family: var(--mono); white-space: nowrap; }
 .cc-table summary { cursor: pointer; font-size: 12.5px; color: var(--steel); margin-top: 6px; }
 .cc-table table { width: 100%; margin-top: 8px; font-size: 13px; border-collapse: collapse; }
 .cc-table th, .cc-table td { padding: 4px 6px; text-align: right; border-bottom: 1px solid #12161c; } .cc-table th:first-child, .cc-table td:first-child { text-align: left; }

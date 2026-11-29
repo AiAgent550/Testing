@@ -14,6 +14,8 @@ void [t("No type set")];
 const SERIES = { invoiced: "#338ced", profit: "#00a888" };
 const COST_CATS = [["tools", "Tools & licences"], ["software", "Software"], ["insurance", "Insurance"], ["premises", "Premises"], ["vehicle", "Vehicle"], ["phone", "Phone"], ["marketing", "Marketing"], ["other", "Other"]];
 void [t("Tools & licences"), t("Software"), t("Insurance"), t("Premises"), t("Vehicle"), t("Phone"), t("Marketing")];
+const EXP_CATS = [["parts", "Parts"], ["consumables", "Consumables"], ["tools", "Tools"], ["fuel", "Fuel"], ["vehicle", "Vehicle"], ["software", "Software"], ["marketing", "Marketing"], ["premises", "Premises"], ["other", "Other"]];
+void [t("Parts"), t("Consumables"), t("Tools"), t("Fuel")];
 const PERIODS = [["weekly", "a week"], ["monthly", "a month"], ["yearly", "a year"], ["one_off", "one-off"]];
 void [t("a week"), t("a month"), t("a year"), t("one-off")];
 
@@ -51,7 +53,7 @@ export async function render(view, { navigate }) {
         kpi(t("Invoiced"), pounds(k.invoiced), tn2(k.invoices), spark(d.trend.map(m => m.invoiced), SERIES.invoiced)),
         kpi(t("Collected"), pounds(k.collected), null, spark(d.trend.map(m => m.collected), SERIES.invoiced)),
         kpi(t("Still owed"), pounds(k.outstanding), k.overdue_count ? h("span.cc-bad", "⚠ ", t("{n} overdue · {amount}", { n: k.overdue_count, amount: money(k.overdue_pence) })) : t("Nothing overdue")),
-        kpi(t("Profit"), pounds(k.net_profit), t("{gross} before {costs} running costs", { gross: money(k.gross_profit), costs: money(k.running_costs) }), spark(d.trend.map(m => m.profit), SERIES.profit), k.net_profit < 0),
+        kpi(t("Profit"), pounds(k.net_profit), t("{gross} from jobs, less {costs} costs and expenses", { gross: money(k.gross_profit), costs: money(k.running_costs + k.other_expenses) }), spark(d.trend.map(m => m.profit), SERIES.profit), k.net_profit < 0),
         kpi(t("Per hour"), k.per_hour == null ? "–" : `${pounds(k.per_hour)}/h`, k.per_hour == null ? t("Start timers on jobs to see this") : t("profit per hour worked")),
         kpi(t("Workshop"), `${k.hours} h`, t("{jobs} jobs done · avg {avg}", { jobs: k.jobs_done, avg: money(k.avg_invoice) }))),
       // ---- earnings + now ----
@@ -68,8 +70,10 @@ export async function render(view, { navigate }) {
         card("cc-span-8", t("Jobs: profit per hour"), null, jobsTable(d.jobs)),
         card("cc-span-4", t("Unpaid invoices"), null, unpaid(d.now.unpaid))),
       h("section.cc-row",
-        card("cc-span-6", t("Running costs and subscriptions"), h("button.btn.small", { type: "button", onclick: () => costSheet(null) }, icon("plus"), t("Add")), costsPanel(d.costs)),
-        card("cc-span-6", t("Latest job photos"), null, photosPanel(d.photos))),
+        card("cc-span-6", t("Expenses"), h("button.btn.small", { type: "button", onclick: () => expenseSheet(null) }, icon("plus"), t("Add expense")), expensesPanel(d.expenses, d.expenses_total)),
+        card("cc-span-6", t("Running costs and subscriptions"), h("button.btn.small", { type: "button", onclick: () => costSheet(null) }, icon("plus"), t("Add")), costsPanel(d.costs))),
+      h("section.cc-row",
+        card("cc-span-12", t("Latest job photos"), null, photosPanel(d.photos))),
     );
     clearInterval(tick);
     tick = setInterval(() => { tickClock(); body.querySelectorAll("[data-since]").forEach(el => { el.textContent = since(el.dataset.since); }); }, 1000);
@@ -177,14 +181,14 @@ export async function render(view, { navigate }) {
       h("tbody", rows.map(r => {
         const [color, label] = CAT[r.category || "uncategorised"] || CAT.other;
         const good = r.per_hour != null && r.per_hour >= target * 100;
-        return h("tr", { onclick: () => navigate(r.job_id ? `#/jobs/${r.job_id}` : `#/invoices/${r.invoice_id}`) },
+        return h("tr", { onclick: () => breakdown(r.invoice_id), title: t("See the profit breakdown") },
           h("td", h("div", { style: "display:flex;gap:8px;align-items:center;flex-wrap:wrap" }, r.reg ? plate(r.reg) : null, h("span", r.car || r.customer)), h("span.cc-sub", `${r.number} · ${fmtDay(r.date)}${r.paid ? "" : ` · ${t("unpaid")}`}`)),
           h("td", h("span.cc-type", h("i", { style: `background:${color}` }), t(label))),
           h("td.num", money(r.total)), h("td.num", money(r.parts_margin)), h("td.num", money(r.profit)),
           h("td.num", r.hours ? `${r.hours}` : "–"),
           h("td.num", r.per_hour == null ? h("span.muted", "–") : h("span", { class: good ? "cc-good" : "cc-warn" }, good ? "▲ " : "▼ ", `${money(r.per_hour)}`)));
       }))),
-      h("p.cc-sub", { style: "margin:8px 0 0" }, t("▲ at or above your hourly rate ({rate}/h), ▼ below. The rate is the one set in Write up labour.", { rate: money(target * 100) })));
+      h("p.cc-sub", { style: "margin:8px 0 0" }, t("Tap a job to see where the profit comes from."), " ", t("▲ at or above your hourly rate ({rate}/h), ▼ below. The rate is the one set in Write up labour.", { rate: money(target * 100) })));
   }
   function unpaid(list) {
     if (!list.length) return h("p.cc-empty", t("Everything's paid. 👌"));
@@ -233,6 +237,90 @@ export async function render(view, { navigate }) {
       catch (err) { showFieldErrors(form, err); toast(err.message, "bad"); }
     });
   }
+  /** One job's profit: every line's sale, cost and profit, expenses, hours per person. */
+  async function breakdown(invoiceId) {
+    let b;
+    try { b = await api(`/api/reports/invoice/${invoiceId}`); } catch (err) { return toast(err.message, "bad"); }
+    const T = b.totals, inv = b.invoice;
+    const row = (label, value, cls = "") => h("div.cc-bd-row", { class: cls }, h("span", label), h("span", value));
+    const kindLabel = { labour: t("Labour"), part: t("Parts"), other: t("Other") };
+    const groups = ["labour", "part", "other"].map(kind => {
+      const ls = b.lines.filter(l => l.kind === kind);
+      if (!ls.length) return null;
+      return h("div.cc-bd-group", h("h3", kindLabel[kind]),
+        h("table.cc-bd-table", h("thead", h("tr", h("th", ""), h("th.num", t("Charged")), kind === "part" ? h("th.num", t("Cost")) : null, h("th.num", t("Profit")))),
+          h("tbody", ls.map(l => h("tr", h("td", l.qty !== 1 ? `${l.qty} × ` : "", l.title), h("td.num", money(l.sale)),
+            kind === "part" ? h("td.num", l.cost_known ? money(l.cost) : h("span.muted", { title: t("Cost not recorded, estimated at 12% markup") }, `~${money(l.cost)}`)) : null,
+            h("td.num.cc-good", money(l.profit)))))));
+    });
+    const expenses = h("div.cc-bd-group", h("h3", t("Expenses on this job")),
+      b.expenses.length ? h("table.cc-bd-table", h("tbody", b.expenses.map(e => h("tr", { style: "cursor:pointer", onclick: () => { close(); expenseSheet(e); } },
+        h("td", e.description, h("span.cc-sub", fmtDay(e.day))), h("td.num.cc-bad", `−${money(e.amount_pence)}`))))) : h("p.cc-sub", { style: "margin:0" }, t("None yet.")),
+      h("button.btn.small", { type: "button", onclick: () => { close(); expenseSheet(null, { document_id: inv.id, job_id: inv.job_id }); } }, icon("plus"), t("Add expense to this job")));
+    const content = h("div.cc-bd",
+      h("div.cc-bd-hero",
+        h("div", h("span.cc-kpi-label", t("Profit")), h("strong.cc-bd-big", { class: T.profit < 0 ? "cc-bad" : "" }, money(T.profit))),
+        h("div", h("span.cc-kpi-label", t("Margin")), h("strong.cc-bd-mid", T.margin_pct == null ? "–" : `${T.margin_pct}%`)),
+        h("div", h("span.cc-kpi-label", t("Per hour")), h("strong.cc-bd-mid", T.per_hour == null ? "–" : `${money(T.per_hour)}/h`))),
+      h("div.cc-bd-sum",
+        row(t("Invoice total"), money(inv.total_pence)),
+        row(t("Labour"), money(T.labour)),
+        row(t("Parts charged"), money(T.parts_sales)),
+        row(t("Parts cost"), `−${money(T.parts_cost)}`, "neg"),
+        T.other ? row(t("Other"), money(T.other)) : null,
+        T.expenses ? row(t("Expenses"), `−${money(T.expenses)}`, "neg") : null,
+        row(t("Profit"), money(T.profit), "total"),
+        row(t("Hours"), T.hours ? `${T.hours} h${b.people.length ? ` (${b.people.map(p => `${p.name.split(" ")[0]} ${p.hours} h`).join(", ")})` : ""}` : t("No timer on this job"))),
+      ...groups, expenses);
+    const close = sheet(`${inv.number} · ${inv.bill_name}${inv.vehicle_reg ? ` · ${inv.vehicle_reg}` : ""}`, content, [
+      inv.job_id ? h("button.btn", { type: "button", onclick: () => { close(); navigate(`#/jobs/${inv.job_id}`); } }, t("Open job")) : null,
+      h("button.btn.primary", { type: "button", onclick: () => { close(); navigate(`#/invoices/${inv.id}`); } }, t("Open invoice")),
+    ].filter(Boolean));
+  }
+
+  function expensesPanel(list, total) {
+    return h("div.stack", { style: "gap:10px" },
+      h("p", { style: "margin:0" }, h("strong", money(total)), " ", h("span.muted", t("in this period"))),
+      list.length ? h("div.cc-scroll", h("table.cc-grid", h("tbody", list.map(e => h("tr", { onclick: () => expenseSheet(e) },
+        h("td", h("strong", e.description), h("span.cc-sub", [fmtDay(e.day), t((EXP_CATS.find(x => x[0] === e.category) || [, "Other"])[1]), e.doc_number ? `${e.doc_number}${e.job_reg ? ` ${e.job_reg}` : ""}` : e.job_ref ? `${e.job_ref}${e.job_reg ? ` ${e.job_reg}` : ""}` : t("General")].join(" · "))),
+        h("td.num", money(e.amount_pence))))))) 
+        : h("p.cc-empty", { style: "margin:0" }, t("Add one-off spending here: tools, consumables, fuel, a part bought for cash. Link it to a job and it comes off that job's profit.")));
+  }
+  function expenseSheet(e, preset = {}) {
+    const today = new Date().toISOString().slice(0, 10);
+    const desc = h("input.input", { name: "description", maxlength: 120, value: e?.description || "", placeholder: t("e.g. Brake cleaner, 12 cans") });
+    const amount = h("input.input", { name: "amount_pence", inputmode: "decimal", value: e ? (e.amount_pence / 100).toFixed(2) : "", placeholder: "0.00" });
+    const day = h("input.input", { name: "day", type: "date", value: e?.day || today });
+    const cat = h("select.input", { name: "category" }, EXP_CATS.map(([v, l]) => h("option", { value: v, selected: (e?.category || "other") === v }, t(l))));
+    const docId = e ? e.document_id : preset.document_id;
+    const invs = [...(data?.recent_invoices || [])];
+    if (docId && !invs.some(i => i.id === docId)) invs.unshift({ id: docId, number: e?.doc_number || t("Linked invoice"), bill_name: e?.doc_bill_name || "", vehicle_reg: e?.job_reg || "" });
+    const link = h("select.input", { name: "document_id" }, h("option", { value: "" }, t("Not linked (general expense)")),
+      invs.map(i => h("option", { value: i.id, selected: i.id === docId }, [i.number, i.vehicle_reg, i.bill_name].filter(Boolean).join(" · "))));
+    const notes = h("textarea.input", { name: "notes", rows: 2, maxlength: 300 }, e?.notes || "");
+    const form = h("form.form", { id: "expense-form", novalidate: true }, field(t("What"), desc),
+      h("div.form-row", field(t("Amount £"), amount), field(t("Date"), day)),
+      h("div.form-row", field(t("Type"), cat), field(t("Job / invoice"), link)),
+      field(t("Notes (optional)"), notes));
+    const save = h("button.btn.primary", { type: "submit", form: "expense-form" }, t("Save"));
+    const del = e ? h("button.btn.danger", { type: "button", onclick: async () => {
+      if (!confirm(t("Delete {name}?", { name: e.description }))) return;
+      try { await api(`/api/expenses/${e.id}`, { method: "DELETE" }); close(); load(); } catch (err) { toast(err.message, "bad"); }
+    } }, t("Delete")) : null;
+    const close = sheet(e ? e.description : t("Add expense"), form, [del, save].filter(Boolean));
+    form.addEventListener("submit", async ev => {
+      ev.preventDefault();
+      const p = Math.round(Number(amount.value.replace(/[£\s,]/g, "")) * 100);
+      if (!desc.value.trim()) return showFieldErrors(form, { fields: { description: t("Required.") } });
+      if (!amount.value.trim() || !Number.isFinite(p) || p < 0) return showFieldErrors(form, { fields: { amount_pence: t("Check this amount.") } });
+      const chosen = invs.find(i => i.id === link.value);
+      const bodyData = { description: desc.value.trim(), amount_pence: p, day: day.value || today, category: cat.value, document_id: link.value || null,
+        job_id: link.value ? (chosen?.job_id ?? (link.value === preset.document_id ? preset.job_id : e?.job_id) ?? null) : (e && !e.document_id ? e.job_id : null), notes: notes.value.trim() || null };
+      try { await api(e ? `/api/expenses/${e.id}` : "/api/expenses", { method: e ? "PATCH" : "POST", body: bodyData }); close(); toast(t("Saved.")); load(); }
+      catch (err) { showFieldErrors(form, err); toast(err.message, "bad"); }
+    });
+  }
+
   function since(iso) { const s = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 1000)); return `${Math.floor(s / 3600)}:${String(Math.floor(s / 60) % 60).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`; }
 
   await load();

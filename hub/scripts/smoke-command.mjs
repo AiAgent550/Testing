@@ -1,0 +1,51 @@
+// End-to-end checks for the Command Centre: expenses typed in by hand and one job's profit breakdown.
+import { checker, signIn } from "./hubclient.mjs";
+
+const { check, done } = checker("command");
+const call = await signIn();
+
+const job = await call("/api/jobs", { method: "POST", body: { title: "Wet belt", reg: "AV54MCC" } });
+const J = job.data.job.id;
+const inv = await call("/api/documents", { method: "POST", body: { kind: "invoice", job_id: J, bill_name: "Kevin", lines: [
+  { kind: "part", description: "Wet belt kit", qty: 1, unit_pence: 11200, cost_pence: 10000, markup_pct: 12 },
+  { kind: "labour", description: "Labour", qty: 1, unit_pence: 45000 },
+] } });
+check("invoice created", inv.status === 201, inv.data);
+const I = inv.data.document.id;
+
+const before = await call("/api/reports/command?range=all");
+check("command centre loads", before.status === 200 && Array.isArray(before.data.expenses) && before.data.recent_invoices.some(d => d.id === I), before.data);
+const row0 = before.data.jobs.find(r => r.invoice_id === I);
+check("job profit before expenses", row0.profit === 46200 && row0.parts_cost === 10000, row0);
+
+const bad = await call("/api/expenses", { method: "POST", body: { day: "2026-11-29", description: "", amount_pence: 100 } });
+check("expense without description refused", bad.status === 400);
+const badLink = await call("/api/expenses", { method: "POST", body: { day: "2026-11-29", description: "X", amount_pence: 100, document_id: "doc_nope" } });
+check("expense with unknown invoice refused", badLink.status === 400, badLink.data);
+
+const today = new Date().toISOString().slice(0, 10);
+const linked = await call("/api/expenses", { method: "POST", body: { day: today, description: "Sump sealant", category: "consumables", amount_pence: 1200, document_id: I, job_id: J } });
+check("expense linked to the invoice", linked.status === 201 && linked.data.expense.doc_number === inv.data.document.number, linked.data);
+const general = await call("/api/expenses", { method: "POST", body: { day: today, description: "Fuel", category: "fuel", amount_pence: 5000 } });
+check("general expense added", general.status === 201, general.data);
+
+const after = await call("/api/reports/command?range=all");
+const row1 = after.data.jobs.find(r => r.invoice_id === I);
+check("linked expense comes off the job", row1.profit === 45000 && row1.expenses === 1200, row1);
+check("general expense comes off net profit", after.data.kpis.other_expenses === 5000 && after.data.kpis.net_profit === before.data.kpis.net_profit - 1200 - 5000, after.data.kpis);
+check("expenses listed with a total", after.data.expenses.length === 2 && after.data.expenses_total === 6200, after.data.expenses_total);
+
+const b = await call(`/api/reports/invoice/${I}`);
+check("breakdown totals", b.status === 200 && b.data.totals.labour === 45000 && b.data.totals.parts_cost === 10000 && b.data.totals.expenses === 1200 && b.data.totals.profit === 45000, b.data.totals);
+check("breakdown lines", b.data.lines.length === 2 && b.data.lines[0].profit === 1200 && b.data.expenses.length === 1, b.data.lines);
+
+const upd = await call(`/api/expenses/${general.data.expense.id}`, { method: "PATCH", body: { amount_pence: 4000, document_id: I, job_id: J } });
+check("expense edited and linked", upd.status === 200 && upd.data.expense.amount_pence === 4000 && upd.data.expense.document_id === I, upd.data);
+const b2 = await call(`/api/reports/invoice/${I}`);
+check("breakdown follows the edit", b2.data.totals.expenses === 5200, b2.data.totals);
+const del = await call(`/api/expenses/${general.data.expense.id}`, { method: "DELETE" });
+check("expense deleted", del.status === 200);
+const missing = await call("/api/reports/invoice/doc_nope");
+check("unknown invoice breakdown is 404", missing.status === 404);
+
+done();
