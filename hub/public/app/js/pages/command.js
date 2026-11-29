@@ -1,0 +1,241 @@
+// Command Centre: the business at a glance, built for a big screen (works on a phone too). Earnings, profit,
+// profit per hour per job, job types, makes, hours per person, what's happening right now, unpaid invoices,
+// recent photos and running costs. Everything comes from the same Hub data as the phone app, live.
+import { api, field, h, icon, jobTitle, plate, segmented, sheet, showFieldErrors, t, toast } from "../core.js";
+import { fmtDay, fmtMoney } from "../send.js";
+
+// Categorical colours for job types (validated for colour-blind separation and 3:1 contrast on the dark panel).
+const CAT = {
+  service: ["#338ced", "Service"], mechanical: ["#e76624", "Mechanical"], remap: ["#00a888", "Remap"],
+  electrical: ["#d28e05", "Electrical"], keys_coding: ["#e24d8b", "Keys & coding"], diagnostics: ["#0aac23", "Diagnostics"],
+  other: ["#6b7480", "Other"], uncategorised: ["#4a525c", "No type set"],
+};
+void [t("No type set")];
+const SERIES = { invoiced: "#338ced", profit: "#00a888" };
+const COST_CATS = [["tools", "Tools & licences"], ["software", "Software"], ["insurance", "Insurance"], ["premises", "Premises"], ["vehicle", "Vehicle"], ["phone", "Phone"], ["marketing", "Marketing"], ["other", "Other"]];
+void [t("Tools & licences"), t("Software"), t("Insurance"), t("Premises"), t("Vehicle"), t("Phone"), t("Marketing")];
+const PERIODS = [["weekly", "a week"], ["monthly", "a month"], ["yearly", "a year"], ["one_off", "one-off"]];
+void [t("a week"), t("a month"), t("a year"), t("one-off")];
+
+let range = (() => { try { return localStorage.getItem("cc-range") || "month"; } catch { return "month"; } })();
+const money = p => fmtMoney(p ?? 0).replace(/\.00$/, "");
+/** Whole pounds for the big headline numbers ("£23,260"). */
+const pounds = p => new Intl.NumberFormat(undefined, { style: "currency", currency: "GBP", maximumFractionDigits: 0 }).format(Math.round((p ?? 0) / 100));
+const compact = p => { const v = (p ?? 0) / 100; return Math.abs(v) >= 1000 ? `£${(v / 1000).toFixed(v >= 10000 ? 0 : 1)}k` : `£${Math.round(v)}`; };
+
+export async function render(view, { navigate }) {
+  view.classList.add("wide");
+  const body = h("div.cc");
+  const clock = h("span.cc-clock");
+  const seg = segmented([["week", t("Week")], ["month", t("Month")], ["quarter", t("Quarter")], ["year", t("Year")], ["all", t("All")]], range, v => { range = v; try { localStorage.setItem("cc-range", v); } catch {} load(); });
+  view.replaceChildren(
+    h("div.cc-head",
+      h("div", h("p.kicker", "Curve Performance"), h("h1.h1.chrome", t("Command centre"))),
+      h("div.cc-head-right", clock, seg.el)),
+    body);
+  const tip = h("div.cc-tip", { hidden: true, role: "status" });
+  document.body.append(tip);
+
+  let data = null, timer = null, tick = null;
+  const tickClock = () => { clock.textContent = new Intl.DateTimeFormat(undefined, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }).format(new Date()); };
+  tickClock();
+  async function load() {
+    try { data = await api(`/api/reports/command?range=${range}`); draw(); }
+    catch (err) { body.replaceChildren(h("p.hint", err.message)); }
+  }
+  function draw() {
+    const d = data, k = d.kpis;
+    body.replaceChildren(
+      // ---- headline numbers ----
+      h("section.cc-kpis",
+        kpi(t("Invoiced"), pounds(k.invoiced), tn2(k.invoices), spark(d.trend.map(m => m.invoiced), SERIES.invoiced)),
+        kpi(t("Collected"), pounds(k.collected), null, spark(d.trend.map(m => m.collected), SERIES.invoiced)),
+        kpi(t("Still owed"), pounds(k.outstanding), k.overdue_count ? h("span.cc-bad", "⚠ ", t("{n} overdue · {amount}", { n: k.overdue_count, amount: money(k.overdue_pence) })) : t("Nothing overdue")),
+        kpi(t("Profit"), pounds(k.net_profit), t("{gross} before {costs} running costs", { gross: money(k.gross_profit), costs: money(k.running_costs) }), spark(d.trend.map(m => m.profit), SERIES.profit), k.net_profit < 0),
+        kpi(t("Per hour"), k.per_hour == null ? "–" : `${pounds(k.per_hour)}/h`, k.per_hour == null ? t("Start timers on jobs to see this") : t("profit per hour worked")),
+        kpi(t("Workshop"), `${k.hours} h`, t("{jobs} jobs done · avg {avg}", { jobs: k.jobs_done, avg: money(k.avg_invoice) }))),
+      // ---- earnings + now ----
+      h("section.cc-row",
+        card("cc-span-8", t("Earnings, last 12 months"), legend([[SERIES.invoiced, t("Invoiced")], [SERIES.profit, t("Profit")]]), trendChart(d.trend)),
+        card("cc-span-4", t("Workshop now"), h("span.cc-live", "● ", t("Live")), nowPanel(d.now))),
+      // ---- mix ----
+      h("section.cc-row",
+        card("cc-span-4", t("Profit by job type"), null, catBars(d.by_category)),
+        card("cc-span-4", t("Makes"), null, makeBars(d.by_make)),
+        card("cc-span-4", t("Hours this week"), null, peoplePanel(d.people))),
+      // ---- jobs + money owed ----
+      h("section.cc-row",
+        card("cc-span-8", t("Jobs: profit per hour"), null, jobsTable(d.jobs)),
+        card("cc-span-4", t("Unpaid invoices"), null, unpaid(d.now.unpaid))),
+      h("section.cc-row",
+        card("cc-span-6", t("Running costs and subscriptions"), h("button.btn.small", { type: "button", onclick: () => costSheet(null) }, icon("plus"), t("Add")), costsPanel(d.costs)),
+        card("cc-span-6", t("Latest job photos"), null, photosPanel(d.photos))),
+    );
+    clearInterval(tick);
+    tick = setInterval(() => { tickClock(); body.querySelectorAll("[data-since]").forEach(el => { el.textContent = since(el.dataset.since); }); }, 1000);
+  }
+
+  // ---------- building blocks ----------
+  function card(cls, title, extra, content) {
+    return h("article.cc-card", { class: cls }, h("header.cc-card-head", h("h2", title), extra), content);
+  }
+  function kpi(label, value, sub, sparkEl, bad) {
+    return h("div.cc-kpi", h("span.cc-kpi-label", label), h("strong.cc-kpi-value", { class: bad ? "neg" : "" }, value), sub ? h("span.cc-kpi-sub", sub) : null, sparkEl);
+  }
+  function tn2(n) { return n === 1 ? t("1 invoice") : t("{n} invoices", { n }); }
+  function legend(items) { return h("div.cc-legend", items.map(([c, l]) => h("span", h("i", { style: `background:${c}` }), l))); }
+  function showTip(e, html) { tip.replaceChildren(...html); tip.hidden = false; const x = Math.min(innerWidth - 240, e.clientX + 14), y = e.clientY + 14; tip.style.left = `${x}px`; tip.style.top = `${y}px`; }
+  function hideTip() { tip.hidden = true; }
+  const svg = (w, hgt, inner) => { const el = document.createElementNS("http://www.w3.org/2000/svg", "svg"); el.setAttribute("viewBox", `0 0 ${w} ${hgt}`); el.setAttribute("preserveAspectRatio", "none"); el.innerHTML = inner; return el; };
+
+  function spark(values, color) {
+    if (!values.some(v => v)) return null;
+    const w = 120, hh = 32, max = Math.max(...values, 1), min = Math.min(0, ...values);
+    const pts = values.map((v, i) => `${(i / (values.length - 1)) * w},${hh - 3 - ((v - min) / (max - min || 1)) * (hh - 6)}`);
+    const el = svg(w, hh, `<path d="M${pts.join(" L")}" fill="none" stroke="${color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/>`);
+    el.classList.add("cc-spark"); el.setAttribute("aria-hidden", "true");
+    return el;
+  }
+
+  /** 12 months: invoiced as bars, profit as a line, one £ axis. Hover a month for both figures. */
+  function trendChart(months) {
+    const W = 760, H = 260, L = 48, B = 26, T = 10, plotW = W - L - 8, plotH = H - B - T;
+    const max = Math.max(1, ...months.map(m => Math.max(m.invoiced, m.profit)));
+    const step = niceStep(max / 4), top = Math.ceil(max / step) * step;
+    const y = v => T + plotH - (Math.max(0, v) / top) * plotH, bw = plotW / months.length;
+    const grid = [0, 1, 2, 3, 4].map(i => { const v = (top / 4) * i; return `<line x1="${L}" x2="${W - 8}" y1="${y(v)}" y2="${y(v)}" stroke="#1a1f27"/><text x="${L - 8}" y="${y(v) + 4}" text-anchor="end" class="cc-ax">${compact(v)}</text>`; }).join("");
+    const bars = months.map((m, i) => { const x = L + i * bw + bw * 0.22, w = bw * 0.56, yy = y(m.invoiced), hh = T + plotH - yy;
+      return hh > 0 ? `<path d="M${x},${T + plotH} V${yy + Math.min(4, hh)} Q${x},${yy} ${x + Math.min(4, w / 2)},${yy} H${x + w - Math.min(4, w / 2)} Q${x + w},${yy} ${x + w},${yy + Math.min(4, hh)} V${T + plotH} Z" fill="${SERIES.invoiced}" opacity=".9"/>` : ""; }).join("");
+    const line = months.map((m, i) => `${L + i * bw + bw / 2},${y(m.profit)}`).join(" L");
+    const dots = months.map((m, i) => m.profit ? `<circle cx="${L + i * bw + bw / 2}" cy="${y(m.profit)}" r="4" fill="${SERIES.profit}" stroke="#090b0e" stroke-width="2"/>` : "").join("");
+    const labels = months.map((m, i) => `<text x="${L + i * bw + bw / 2}" y="${H - 8}" text-anchor="middle" class="cc-ax">${new Date(`${m.month}-15T12:00:00Z`).toLocaleDateString(undefined, { month: "short" })}</text>`).join("");
+    const hits = months.map((m, i) => `<rect data-i="${i}" x="${L + i * bw}" y="${T}" width="${bw}" height="${plotH}" fill="transparent"/>`).join("");
+    const el = svg(W, H, `${grid}${bars}<path d="M${line}" fill="none" stroke="${SERIES.profit}" stroke-width="2" stroke-linejoin="round"/>${dots}${labels}<line class="cc-cross" x1="0" x2="0" y1="${T}" y2="${T + plotH}" stroke="#bfe3ff" stroke-opacity=".35" visibility="hidden"/>${hits}`);
+    el.classList.add("cc-chart"); el.setAttribute("role", "img");
+    el.setAttribute("aria-label", t("Invoiced and profit per month for the last 12 months"));
+    const cross = el.querySelector(".cc-cross");
+    el.addEventListener("pointermove", e => {
+      const r = e.target.closest?.("rect[data-i]"); if (!r) return;
+      const i = Number(r.dataset.i), m = months[i], cx = L + i * bw + bw / 2;
+      cross.setAttribute("x1", cx); cross.setAttribute("x2", cx); cross.setAttribute("visibility", "visible");
+      showTip(e, [h("strong", new Date(`${m.month}-15T12:00:00Z`).toLocaleDateString(undefined, { month: "long", year: "numeric" })),
+        h("span", h("i", { style: `background:${SERIES.invoiced}` }), `${t("Invoiced")} ${money(m.invoiced)}`),
+        h("span", h("i", { style: `background:${SERIES.profit}` }), `${t("Profit")} ${money(m.profit)}`),
+        h("span.muted", `${t("Collected")} ${money(m.collected)}`)]);
+    });
+    el.addEventListener("pointerleave", () => { cross.setAttribute("visibility", "hidden"); hideTip(); });
+    const table = h("details.cc-table", h("summary", t("Show as a table")), h("table", h("tr", h("th", t("Month")), h("th", t("Invoiced")), h("th", t("Profit")), h("th", t("Collected"))),
+      months.map(m => h("tr", h("td", m.month), h("td", money(m.invoiced)), h("td", money(m.profit)), h("td", money(m.collected))))));
+    return h("div", el, months.some(m => m.invoiced) ? null : h("p.cc-empty", t("Invoices made in the Hub show up here.")), table);
+  }
+  function niceStep(raw) { const p = 10 ** Math.floor(Math.log10(raw || 1)); return [1, 2, 2.5, 5, 10].map(m => m * p).find(s => s >= raw) || p * 10; }
+
+  /** Horizontal bars, one per job type, coloured by type and labelled directly. */
+  function catBars(rows) {
+    if (!rows.length) return h("p.cc-empty", t("Set a job type on jobs and invoice them to see the split."));
+    const max = Math.max(1, ...rows.map(r => r.profit));
+    return h("div.cc-bars", rows.map(r => {
+      const [color, label] = CAT[r.category] || CAT.other;
+      return h("div.cc-bar", { onpointermove: e => showTip(e, [h("strong", t(label)), h("span", `${t("Invoiced")} ${money(r.revenue)}`), h("span", `${t("Profit")} ${money(r.profit)}`), h("span", `${r.hours} h · ${r.jobs} ${t("jobs")}`), r.hours >= 0.5 ? h("span", `${money(Math.round(r.profit / r.hours))}/h`) : null]), onpointerleave: hideTip },
+        h("span.cc-bar-label", h("i", { style: `background:${color}` }), t(label)),
+        h("span.cc-bar-track", h("span", { style: `width:${Math.max(2, (Math.max(0, r.profit) / max) * 100)}%;background:${color}` })),
+        h("span.cc-bar-value", money(r.profit)));
+    }));
+  }
+  function makeBars(rows) {
+    if (!rows.length) return h("p.cc-empty", t("No invoiced jobs in this period yet."));
+    const total = rows.reduce((n, r) => n + r.revenue, 0) || 1;
+    return h("div.cc-bars", rows.map(r => h("div.cc-bar", { onpointermove: e => showTip(e, [h("strong", r.make), h("span", `${money(r.revenue)} · ${r.jobs} ${t("jobs")}`)]), onpointerleave: hideTip },
+      h("span.cc-bar-label", r.make), h("span.cc-bar-track", h("span", { style: `width:${Math.max(2, (r.revenue / total) * 100)}%;background:#bfe3ff` })),
+      h("span.cc-bar-value", `${Math.round((r.revenue / total) * 100)}%`))));
+  }
+  function peoplePanel(people) {
+    const max = Math.max(1, ...people.flatMap(p => p.days.map(x => x.hours)));
+    return h("div.stack", { style: "gap:14px" }, people.map(p => h("div.cc-person",
+      h("div", { style: "display:flex;justify-content:space-between;gap:8px" }, h("strong", p.name.split(" ")[0]), h("span.muted", t("{h} h this week", { h: p.hours_week }))),
+      h("div.cc-week", p.days.map(x => h("span", { title: `${fmtDay(x.day)} · ${x.hours} h`, onpointermove: e => showTip(e, [h("strong", fmtDay(x.day)), h("span", `${x.hours} h`)]), onpointerleave: hideTip },
+        h("i", { style: `height:${Math.max(x.hours ? 6 : 2, (x.hours / max) * 100)}%` }), h("b", new Date(`${x.day}T12:00:00Z`).toLocaleDateString(undefined, { weekday: "narrow" }))))))));
+  }
+  function nowPanel(n) {
+    const status = { open: t("Open"), in_progress: t("In progress"), waiting_parts: t("Waiting for parts") };
+    return h("div.stack", { style: "gap:14px" },
+      n.running.length
+        ? h("div.stack", { style: "gap:8px" }, n.running.map(r => h("a.cc-running", { href: `#/jobs/${r.job_id}` },
+          h("span.cc-pulse"), h("span", h("strong", r.user_name.split(" ")[0]), " · ", r.reg ? plate(r.reg) : null, " ", jobTitle(r.title)), h("span.cc-timer", { dataset: { since: r.started_at } }, since(r.started_at)))))
+        : h("p.cc-empty", { style: "margin:0" }, t("Nobody's timer is running.")),
+      h("div.cc-chips", n.open_jobs.map(o => h("a.cc-chip", { href: "#/jobs" }, h("b", o.n), status[o.status] || o.status)),
+        n.parts_waiting.n ? h("a.cc-chip.warn", { href: "#/parts" }, h("b", n.parts_waiting.n), t("parts invoices to approve")) : null),
+      h("div.stack", { style: "gap:6px" }, h("span.cc-sub", t("Today")),
+        n.today.length ? n.today.map(j => h("a.cc-today", { href: `#/jobs/${j.id}` }, h("span", j.scheduled_time || "—"), j.reg ? plate(j.reg) : null, h("span", jobTitle(j.title)), j.customer_name ? h("span.muted", j.customer_name) : null))
+          : h("p.cc-empty", { style: "margin:0" }, t("Nothing booked for today."))));
+  }
+  function jobsTable(rows) {
+    if (!rows.length) return h("p.cc-empty", t("Invoices made in the Hub show up here, with the hours from the job timer."));
+    let target = 55; try { target = Number(localStorage.getItem("labour-rate")) || 55; } catch {}
+    return h("div.cc-scroll", h("table.cc-grid",
+      h("thead", h("tr", h("th", t("Job")), h("th", t("Type")), h("th.num", t("Invoice")), h("th.num", t("Parts margin")), h("th.num", t("Profit")), h("th.num", t("Hours")), h("th.num", t("Per hour")))),
+      h("tbody", rows.map(r => {
+        const [color, label] = CAT[r.category || "uncategorised"] || CAT.other;
+        const good = r.per_hour != null && r.per_hour >= target * 100;
+        return h("tr", { onclick: () => navigate(r.job_id ? `#/jobs/${r.job_id}` : `#/invoices/${r.invoice_id}`) },
+          h("td", h("div", { style: "display:flex;gap:8px;align-items:center;flex-wrap:wrap" }, r.reg ? plate(r.reg) : null, h("span", r.car || r.customer)), h("span.cc-sub", `${r.number} · ${fmtDay(r.date)}${r.paid ? "" : ` · ${t("unpaid")}`}`)),
+          h("td", h("span.cc-type", h("i", { style: `background:${color}` }), t(label))),
+          h("td.num", money(r.total)), h("td.num", money(r.parts_margin)), h("td.num", money(r.profit)),
+          h("td.num", r.hours ? `${r.hours}` : "–"),
+          h("td.num", r.per_hour == null ? h("span.muted", "–") : h("span", { class: good ? "cc-good" : "cc-warn" }, good ? "▲ " : "▼ ", `${money(r.per_hour)}`)));
+      }))),
+      h("p.cc-sub", { style: "margin:8px 0 0" }, t("▲ at or above your hourly rate ({rate}/h), ▼ below. The rate is the one set in Write up labour.", { rate: money(target * 100) })));
+  }
+  function unpaid(list) {
+    if (!list.length) return h("p.cc-empty", t("Everything's paid. 👌"));
+    return h("div.stack", { style: "gap:8px" }, list.map(dd => h("a.cc-unpaid", { href: `#/invoices/${dd.id}` },
+      h("span", h("strong", dd.number), " ", dd.vehicle_reg ? plate(dd.vehicle_reg) : null, h("span.cc-sub", `${dd.bill_name} · ${fmtDay(dd.issue_date)}`)),
+      h("span", { class: dd.overdue ? "cc-bad" : "" }, dd.overdue ? "⚠ " : "", money(dd.total_pence - dd.paid_pence)))));
+  }
+  function photosPanel(list) {
+    if (!list.length) return h("p.cc-empty", t("Photos taken on jobs appear here."));
+    return h("div.cc-photos", list.map(p => h("a", { href: `#/jobs/${p.job_id}`, title: `${p.reg || ""} ${p.ref}` }, h("img", { src: p.url, alt: `${p.reg || p.ref}`, loading: "lazy" }), h("span", p.reg || p.ref))));
+  }
+  function costsPanel(costs) {
+    const monthly = costs.filter(c => c.active && c.period !== "one_off").reduce((n, c) => n + c.monthly_pence, 0);
+    return h("div.stack", { style: "gap:10px" },
+      h("p", { style: "margin:0" }, h("strong", money(monthly)), " ", h("span.muted", t("a month · {year} a year", { year: money(monthly * 12) }))),
+      costs.length ? h("div.cc-scroll", h("table.cc-grid", h("tbody", costs.map(c => h("tr", { onclick: () => costSheet(c), style: c.active ? "" : "opacity:.45" },
+        h("td", h("strong", c.name), h("span.cc-sub", t((COST_CATS.find(x => x[0] === c.category) || [, "Other"])[1]))),
+        h("td.num", `${money(c.amount_pence)} ${t((PERIODS.find(p => p[0] === c.period) || [, ""])[1])}`),
+        h("td.num", c.next_due ? h("span", { class: c.next_due <= new Date(Date.now() + 14 * 864e5).toISOString().slice(0, 10) ? "cc-warn" : "" }, fmtDay(c.next_due)) : h("span.muted", "–")))))))
+        : h("p.cc-empty", { style: "margin:0" }, t("Add your tools, licences, insurance, rent, phone and other regular costs to see real profit.")));
+  }
+  function costSheet(c) {
+    const name = h("input.input", { name: "name", maxlength: 80, value: c?.name || "", placeholder: t("e.g. Autodata subscription") });
+    const amount = h("input.input", { name: "amount_pence", inputmode: "decimal", value: c ? (c.amount_pence / 100).toFixed(2) : "", placeholder: "0.00" });
+    const period = h("select.input", { name: "period" }, PERIODS.map(([v, l]) => h("option", { value: v, selected: (c?.period || "monthly") === v }, t(l))));
+    const cat = h("select.input", { name: "category" }, COST_CATS.map(([v, l]) => h("option", { value: v, selected: (c?.category || "other") === v }, t(l))));
+    const due = h("input.input", { name: "next_due", type: "date", value: c?.next_due || "" });
+    const active = h("input", { type: "checkbox", checked: c ? !!c.active : true });
+    const form = h("form.form", { id: "cost-form", novalidate: true }, field(t("What"), name),
+      h("div.form-row", field(t("Amount £"), amount), field(t("How often"), period)),
+      h("div.form-row", field(t("Type"), cat), field(t("Next payment (optional)"), due)),
+      h("label", { style: "display:flex;gap:10px;align-items:center" }, active, t("Still paying for this")));
+    const save = h("button.btn.primary", { type: "submit", form: "cost-form" }, t("Save"));
+    const del = c ? h("button.btn.danger", { type: "button", onclick: async () => {
+      if (!confirm(t("Delete {name}?", { name: c.name }))) return;
+      try { await api(`/api/costs/${c.id}`, { method: "DELETE" }); close(); load(); } catch (err) { toast(err.message, "bad"); }
+    } }, t("Delete")) : null;
+    const close = sheet(c ? c.name : t("Add a running cost"), form, [del, save].filter(Boolean));
+    form.addEventListener("submit", async e => {
+      e.preventDefault();
+      const p = Math.round(Number(amount.value.replace(/[£\s,]/g, "")) * 100);
+      if (!name.value.trim()) return showFieldErrors(form, { fields: { name: t("Required.") } });
+      if (!Number.isFinite(p) || p < 0) return showFieldErrors(form, { fields: { amount_pence: t("Check this amount.") } });
+      const bodyData = { name: name.value.trim(), amount_pence: p, period: period.value, category: cat.value, next_due: due.value || null, active: active.checked };
+      try { await api(c ? `/api/costs/${c.id}` : "/api/costs", { method: c ? "PATCH" : "POST", body: bodyData }); close(); toast(t("Saved.")); load(); }
+      catch (err) { showFieldErrors(form, err); toast(err.message, "bad"); }
+    });
+  }
+  function since(iso) { const s = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 1000)); return `${Math.floor(s / 3600)}:${String(Math.floor(s / 60) % 60).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`; }
+
+  await load();
+  timer = setInterval(() => { if (document.visibilityState === "visible") load(); }, 60_000);
+  return () => { clearInterval(timer); clearInterval(tick); tip.remove(); view.classList.remove("wide"); };
+}

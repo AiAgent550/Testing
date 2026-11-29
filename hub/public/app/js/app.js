@@ -51,7 +51,9 @@ function renderMore() {
 
 async function route() {
   if (cleanup) { try { cleanup(); } catch {} cleanup = null; }
-  const [id = "today", ...params] = location.hash.slice(2).split("/").filter(Boolean);
+  // On a big screen the Hub opens on the Command centre; on a phone, on Today.
+  const home = matchMedia("(min-width: 1200px)").matches ? "command" : "today";
+  const [id = home, ...params] = location.hash.slice(2).split("/").filter(Boolean);
   markCurrent();
   window.scrollTo(0, 0);
   if (id === "more") { document.title = `${t("More")} · Curve Hub`; return renderMore(); }

@@ -3,6 +3,7 @@
 import { N_ } from "/assets/i18n.js";
 
 export const PAGES = [
+  { id: "command",   label: N_("Command centre"), icon: "chart", tab: false, load: () => import("./command.js") },
   { id: "today",     label: N_("Today"),     icon: "today",     tab: true,  load: () => import("./today.js") },
   { id: "calendar",  label: N_("Calendar"),  icon: "calendar",  tab: true,  load: () => import("./calendar.js") },
   { id: "bookings",  label: N_("Bookings"),  icon: "bookings",  tab: false, load: () => import("./bookings.js") },
