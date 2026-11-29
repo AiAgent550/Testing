@@ -9,6 +9,7 @@ import { all, first, newId, now, run } from "../../lib/db";
 import { badRequest, json, notFound } from "../../lib/http";
 import { bool, int, isoDate, nullable, oneOf, optional, parse, str } from "../../lib/validate";
 import { isOverdue, ukToday } from "../invoices/money";
+import { CASH_SELECT, type CashRow, vaultBalance } from "../cash";
 
 const RANGES = ["week", "month", "quarter", "year", "all"] as const;
 type Range = (typeof RANGES)[number];
@@ -41,9 +42,9 @@ const MAKE_GROUP = (make: string | null) => {
 };
 
 type DocSums = { labour: number; parts: number; partsCost: number; other: number; expenses: number };
-type ExpenseRow = { id: string; day: string; description: string; category: string; amount_pence: number; job_id: string | null; document_id: string | null; notes: string | null;
+type ExpenseRow = { id: string; day: string; description: string; category: string; amount_pence: number; paid_cash: number; job_id: string | null; document_id: string | null; notes: string | null;
   job_ref: string | null; job_reg: string | null; doc_number: string | null; doc_bill_name: string | null };
-const EXPENSE_SELECT = `SELECT e.id, e.day, e.description, e.category, e.amount_pence, e.job_id, e.document_id, e.notes, j.ref AS job_ref,
+const EXPENSE_SELECT = `SELECT e.id, e.day, e.description, e.category, e.amount_pence, e.paid_cash, e.job_id, e.document_id, e.notes, j.ref AS job_ref,
     COALESCE(v.reg, d.vehicle_reg) AS job_reg, d.number AS doc_number, d.bill_name AS doc_bill_name
   FROM expenses e LEFT JOIN jobs j ON j.id = e.job_id LEFT JOIN vehicles v ON v.id = j.vehicle_id LEFT JOIN documents d ON d.id = e.document_id`;
 
@@ -56,7 +57,7 @@ async function command(ctx: Ctx) {
   const trendFrom = yearAgo.toISOString().slice(0, 10);
 
   const since = trendFrom < from ? trendFrom : from;
-  const [docs, lines, hoursRows, running, costs, openJobs, partsWaiting, photos, sources, todayJobs, users, expenseRows, recentDocs] = await Promise.all([
+  const [docs, lines, hoursRows, running, costs, openJobs, partsWaiting, photos, sources, todayJobs, users, expenseRows, recentDocs, cashJobs, vault] = await Promise.all([
     all<{ id: string; number: string; status: string; job_id: string | null; bill_name: string; vehicle_reg: string | null; issue_date: string; due_date: string | null; total_pence: number; paid_pence: number; paid_at: string | null; kind: string }>(env,
       "SELECT id, number, status, job_id, bill_name, vehicle_reg, issue_date, due_date, total_pence, paid_pence, paid_at, kind FROM documents WHERE kind = 'invoice' AND status != 'void' AND issue_date >= ?", trendFrom < from ? trendFrom : from),
     all<{ document_id: string; kind: string; qty: number; unit_pence: number; cost_pence: number | null }>(env,
@@ -79,6 +80,8 @@ async function command(ctx: Ctx) {
     all<ExpenseRow>(env, `${EXPENSE_SELECT} WHERE e.day >= ? OR e.document_id IN (SELECT id FROM documents WHERE issue_date >= ?) ORDER BY e.day DESC, e.created_at DESC`, since, since),
     all<{ id: string; number: string; bill_name: string; vehicle_reg: string | null; issue_date: string; job_id: string | null }>(env,
       "SELECT id, number, bill_name, vehicle_reg, issue_date, job_id FROM documents WHERE kind = 'invoice' AND status != 'void' ORDER BY issue_date DESC, number DESC LIMIT 60"),
+    all<CashRow>(env, `${CASH_SELECT} WHERE e.kind = 'job' AND e.day >= ? ORDER BY e.day DESC`, since),
+    vaultBalance(env),
   ]);
 
   // ---- per invoice: labour, parts sales, parts cost (where we know it) ----
@@ -100,12 +103,20 @@ async function command(ctx: Ctx) {
   for (const d of [...docs].sort((a, b) => a.issue_date.localeCompare(b.issue_date))) if (d.job_id) docByJob.set(d.job_id, d.id);
   const docIds = new Set(docs.map(d => d.id));
   const expByDoc = new Map<string, number>();
+  const cashByJob = new Map<string, string>();
+  for (const c of [...cashJobs].reverse()) if (c.job_id) cashByJob.set(c.job_id, c.id);
+  const expByCash = new Map<string, number>();
   const general: ExpenseRow[] = [];
   for (const e of expenseRows) {
     const docId = e.document_id && docIds.has(e.document_id) ? e.document_id : e.job_id ? docByJob.get(e.job_id) : undefined;
+    const cashId = !docId && !e.document_id && e.job_id ? cashByJob.get(e.job_id) : undefined;
     if (docId) expByDoc.set(docId, (expByDoc.get(docId) ?? 0) + e.amount_pence);
+    else if (cashId) expByCash.set(cashId, (expByCash.get(cashId) ?? 0) + e.amount_pence);
     else if (!e.document_id) general.push(e);
   }
+  const cashProfit = (c: CashRow) => c.amount_pence - c.parts_cost_pence - (expByCash.get(c.id) ?? 0);
+  const cashInRange = cashJobs.filter(c => c.day >= from && c.day <= today);
+  const cashTakings = cashInRange.reduce((n, c) => n + c.amount_pence, 0);
   for (const [id, b] of byDoc) b.expenses = expByDoc.get(id) ?? 0;
   for (const id of expByDoc.keys()) if (!byDoc.has(id)) byDoc.set(id, { labour: 0, parts: 0, partsCost: 0, other: 0, expenses: expByDoc.get(id) ?? 0 });
   const jobProfit = (p: DocSums) => p.labour + p.parts - p.partsCost + p.other - p.expenses;
@@ -113,8 +124,8 @@ async function command(ctx: Ctx) {
   const inRange = docs.filter(d => d.issue_date >= from);
   const sum = (f: (d: typeof docs[number]) => number, list = inRange) => list.reduce((n, d) => n + f(d), 0);
   const parts = (d: typeof docs[number]): DocSums => byDoc.get(d.id) ?? { labour: 0, parts: 0, partsCost: 0, other: 0, expenses: 0 };
-  const invoiced = sum(d => d.total_pence);
-  const collected = docs.filter(d => d.paid_at && d.paid_at.slice(0, 10) >= from).reduce((n, d) => n + d.paid_pence, 0)
+  const invoiced = sum(d => d.total_pence) + cashTakings;
+  const collected = cashTakings + docs.filter(d => d.paid_at && d.paid_at.slice(0, 10) >= from).reduce((n, d) => n + d.paid_pence, 0)
     + sum(d => (!d.paid_at && d.paid_pence > 0 ? d.paid_pence : 0));
   const outstandingAll = await all<{ id: string; number: string; bill_name: string; vehicle_reg: string | null; issue_date: string; due_date: string | null; total_pence: number; paid_pence: number; status: string; kind: string }>(env,
     "SELECT id, number, bill_name, vehicle_reg, issue_date, due_date, total_pence, paid_pence, status, kind FROM documents WHERE kind = 'invoice' AND status = 'sent' AND paid_pence < total_pence ORDER BY issue_date");
@@ -123,11 +134,12 @@ async function command(ctx: Ctx) {
   const labour = sum(d => parts(d).labour), partsSales = sum(d => parts(d).parts), partsCost = sum(d => parts(d).partsCost);
   const runningCosts = costsOver(costs, from, today);
   const jobExpenses = sum(d => parts(d).expenses);
-  const grossProfit = labour + (partsSales - partsCost) + sum(d => parts(d).other) - jobExpenses;
+  const grossProfit = labour + (partsSales - partsCost) + sum(d => parts(d).other) - jobExpenses + cashInRange.reduce((n, c) => n + cashProfit(c), 0);
   const generalInRange = general.filter(e => e.day >= from && e.day <= today);
   const otherExpenses = generalInRange.reduce((n, e) => n + e.amount_pence, 0);
   const hoursInRange = hoursRows.filter(e => e.started_at.slice(0, 10) >= from).reduce((n, e) => n + secs(e) / 3600, 0);
-  const invoicedJobHours = inRange.reduce((n, d) => n + (d.job_id ? hoursByJob.get(d.job_id) ?? 0 : 0), 0);
+  const invoicedJobHours = inRange.reduce((n, d) => n + (d.job_id ? hoursByJob.get(d.job_id) ?? 0 : 0), 0)
+    + cashInRange.reduce((n, c) => n + (c.job_id && !docByJob.has(c.job_id) ? hoursByJob.get(c.job_id) ?? 0 : 0), 0);
   const jobsDone = await first<{ n: number }>(env, "SELECT COUNT(*) AS n FROM jobs WHERE status = 'completed' AND substr(completed_at, 1, 10) >= ?", from);
 
   // ---- 12-month trend ----
@@ -140,6 +152,7 @@ async function command(ctx: Ctx) {
     if (pm) pm.collected += d.paid_pence;
   }
   for (const e of general) { const m = months.find(x => x.month === e.day.slice(0, 7)); if (m) m.profit -= e.amount_pence; }
+  for (const c of cashJobs) { const m = months.find(x => x.month === c.day.slice(0, 7)); if (m) { m.invoiced += c.amount_pence; m.collected += c.amount_pence; m.profit += cashProfit(c); } }
 
   // ---- by job type, by make ----
   const jobMeta = new Map((await all<{ id: string; ref: string; title: string; category: string | null; make: string | null; model: string | null; reg: string | null }>(env,
@@ -156,10 +169,22 @@ async function command(ctx: Ctx) {
     c.revenue += d.total_pence; c.profit += profit; c.hours += hours; c.jobs += 1; byCategory.set(cat, c);
     const mk = MAKE_GROUP(j?.make ?? null);
     const m = byMake.get(mk) ?? { revenue: 0, jobs: 0 }; m.revenue += d.total_pence; m.jobs += 1; byMake.set(mk, m);
-    return { invoice_id: d.id, number: d.number, job_id: d.job_id, ref: j?.ref ?? null, reg: j?.reg ?? d.vehicle_reg, car: [j?.make, j?.model].filter(Boolean).join(" ") || null,
+    return { invoice_id: d.id as string | null, cash_id: null as string | null, number: d.number, job_id: d.job_id, ref: j?.ref ?? null, reg: j?.reg ?? d.vehicle_reg, car: [j?.make, j?.model].filter(Boolean).join(" ") || null,
       customer: d.bill_name, category: j?.category ?? null, date: d.issue_date, total: d.total_pence, labour: p.labour, parts_sales: p.parts, parts_cost: p.partsCost, parts_margin: p.parts - p.partsCost, other: p.other, expenses: p.expenses, profit,
       hours: Math.round(hours * 10) / 10, per_hour: hours >= 0.25 ? Math.round(profit / hours) : null, paid: d.paid_pence >= d.total_pence };
-  }).sort((a, b) => b.date.localeCompare(a.date));
+  });
+  for (const c of cashInRange) {
+    const hours = c.job_id && !docByJob.has(c.job_id) ? hoursByJob.get(c.job_id) ?? 0 : 0;
+    const profit = cashProfit(c), cat = c.job_category ?? c.category ?? "uncategorised";
+    const b = byCategory.get(cat) ?? { revenue: 0, profit: 0, hours: 0, jobs: 0 };
+    b.revenue += c.amount_pence; b.profit += profit; b.hours += hours; b.jobs += 1; byCategory.set(cat, b);
+    const mk = MAKE_GROUP(c.make);
+    const m = byMake.get(mk) ?? { revenue: 0, jobs: 0 }; m.revenue += c.amount_pence; m.jobs += 1; byMake.set(mk, m);
+    jobRows.push({ invoice_id: null, cash_id: c.id, number: "Cash", job_id: c.job_id, ref: c.job_ref, reg: c.reg, car: [c.make, c.model].filter(Boolean).join(" ") || null,
+      customer: c.description, category: c.job_category ?? c.category, date: c.day, total: c.amount_pence, labour: 0, parts_sales: 0, parts_cost: c.parts_cost_pence,
+      parts_margin: 0, other: 0, expenses: expByCash.get(c.id) ?? 0, profit, hours: Math.round(hours * 10) / 10, per_hour: hours >= 0.25 ? Math.round(profit / hours) : null, paid: true });
+  }
+  jobRows.sort((a, b) => b.date.localeCompare(a.date));
 
   // ---- people: hours this range and this week ----
   const weekFrom = rangeStart("week", today);
@@ -180,7 +205,8 @@ async function command(ctx: Ctx) {
       job_expenses: jobExpenses, other_expenses: otherExpenses,
       running_costs: runningCosts, net_profit: grossProfit - runningCosts - otherExpenses,
       hours: Math.round(hoursInRange * 10) / 10, per_hour: invoicedJobHours >= 0.5 ? Math.round(grossProfit / invoicedJobHours) : null,
-      jobs_done: jobsDone?.n ?? 0, invoices: inRange.length, avg_invoice: inRange.length ? Math.round(invoiced / inRange.length) : 0,
+      cash_jobs: cashTakings, cash_jobs_count: cashInRange.length, cash_vault: vault,
+      jobs_done: jobsDone?.n ?? 0, invoices: inRange.length, avg_invoice: inRange.length + cashInRange.length ? Math.round(invoiced / (inRange.length + cashInRange.length)) : 0,
     },
     trend: months,
     by_category: [...byCategory.entries()].map(([category, v]) => ({ category, ...v, hours: Math.round(v.hours * 10) / 10 })).sort((a, b) => b.revenue - a.revenue),
@@ -290,7 +316,7 @@ async function invoiceBreakdown(ctx: Ctx) {
 // ---------- expenses typed in by hand ----------
 const EXPENSE_CATS = ["parts", "consumables", "tools", "fuel", "vehicle", "software", "marketing", "premises", "other"] as const;
 const EXPENSE_SHAPE = { day: isoDate(), description: str({ min: 1, max: 120 }), category: optional(oneOf(EXPENSE_CATS)), amount_pence: int({ min: 0, max: 100_000_000 }),
-  job_id: nullable(str({ max: 40 })), document_id: nullable(str({ max: 40 })), notes: nullable(str({ max: 300 })) };
+  job_id: nullable(str({ max: 40 })), document_id: nullable(str({ max: 40 })), notes: nullable(str({ max: 300 })), paid_cash: optional(bool()) };
 
 async function checkLinks(ctx: Ctx, c: { job_id?: string | null; document_id?: string | null }) {
   if (c.job_id && !(await first(ctx.env, "SELECT id FROM jobs WHERE id = ?", c.job_id))) throw badRequest("Pick a job from the list.", { job_id: "Not found." });
@@ -307,8 +333,8 @@ async function addExpense(ctx: Ctx) {
   const c = parse(await ctx.body(), EXPENSE_SHAPE);
   await checkLinks(ctx, c);
   const id = newId("exp"), t = now();
-  await run(ctx.env, "INSERT INTO expenses (id, day, description, category, amount_pence, job_id, document_id, notes, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-    id, c.day, c.description, c.category ?? "other", c.amount_pence, c.job_id ?? null, c.document_id ?? null, c.notes ?? null, user.id, t, t);
+  await run(ctx.env, "INSERT INTO expenses (id, day, description, category, amount_pence, job_id, document_id, notes, paid_cash, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    id, c.day, c.description, c.category ?? "other", c.amount_pence, c.job_id ?? null, c.document_id ?? null, c.notes ?? null, c.paid_cash ? 1 : 0, user.id, t, t);
   await audit(ctx.env, user.id, "expense.add", "expense", id, c);
   return json({ expense: await first(ctx.env, `${EXPENSE_SELECT} WHERE e.id = ?`, id) }, 201);
 }
@@ -319,7 +345,7 @@ async function updateExpense(ctx: Ctx) {
   if (!old) throw notFound("Expense");
   const c = parse(await ctx.body(), { ...EXPENSE_SHAPE, day: optional(isoDate()), description: optional(str({ min: 1, max: 120 })), amount_pence: optional(int({ min: 0, max: 100_000_000 })) });
   await checkLinks(ctx, c);
-  const cols: Record<string, unknown> = { day: c.day, description: c.description, category: c.category, amount_pence: c.amount_pence, job_id: c.job_id, document_id: c.document_id, notes: c.notes };
+  const cols: Record<string, unknown> = { day: c.day, description: c.description, category: c.category, amount_pence: c.amount_pence, job_id: c.job_id, document_id: c.document_id, notes: c.notes, paid_cash: c.paid_cash === undefined ? undefined : c.paid_cash ? 1 : 0 };
   const keys = Object.keys(cols).filter(k => cols[k] !== undefined);
   if (!keys.length) throw badRequest("Nothing to change.");
   await run(ctx.env, `UPDATE expenses SET ${keys.map(k => `${k} = ?`).join(", ")}, updated_at = ? WHERE id = ?`, ...keys.map(k => cols[k]), now(), old.id);

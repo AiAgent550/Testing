@@ -50,4 +50,30 @@ check("job in latest jobs with its invoice", latest && latest.invoice_id === I &
 const missing = await call("/api/reports/invoice/doc_nope");
 check("unknown invoice breakdown is 404", missing.status === 404);
 
+// ---- cash ----
+const k0 = (await call("/api/reports/command?range=all")).data.kpis;
+const cj = await call("/api/cash", { method: "POST", body: { kind: "job", day: today, amount_pence: 20000, description: "Dave, brake pads", category: "service", parts_cost_pence: 6000 } });
+check("cash job added", cj.status === 201 && cj.data.balance === 20000, cj.data);
+const out = await call("/api/cash", { method: "POST", body: { kind: "out", day: today, amount_pence: 5000, description: "Wages" } });
+check("cash taken out", out.status === 201 && out.data.balance === 15000, out.data);
+const cexp = await call("/api/expenses", { method: "POST", body: { day: today, description: "Cable ties", amount_pence: 500, paid_cash: true } });
+check("expense paid from the vault", cexp.status === 201 && cexp.data.expense.paid_cash === 1, cexp.data);
+const inv2 = await call("/api/documents", { method: "POST", body: { kind: "invoice", bill_name: "Cash customer", lines: [{ kind: "labour", description: "Labour", qty: 1, unit_pence: 10000 }] } });
+const pc = await call(`/api/documents/${inv2.data.document.id}/paid-cash`, { method: "POST" });
+check("invoice paid in cash", pc.status === 200 && pc.data.amount_pence === 10000 && pc.data.balance === 15000 - 500 + 10000, pc.data);
+const pc2 = await call(`/api/documents/${inv2.data.document.id}/paid-cash`, { method: "POST" });
+check("can't pay twice", pc2.status === 409);
+const doc2 = await call(`/api/documents/${inv2.data.document.id}`);
+check("invoice now paid", doc2.data.document.status === "paid", doc2.data.document.status);
+const v = await call("/api/cash");
+check("vault lists every movement", v.data.balance === 24500 && v.data.moves.length === 4, v.data);
+const k1 = (await call("/api/reports/command?range=all")).data.kpis;
+check("cash job counts in takings and profit", k1.invoiced === k0.invoiced + 20000 + 10000 && k1.cash_jobs === 20000 && k1.cash_vault === 24500, k1);
+check("cash job profit after parts", k1.gross_profit === k0.gross_profit + 14000 + 10000, { k0: k0.gross_profit, k1: k1.gross_profit });
+const row = (await call("/api/reports/command?range=all")).data.jobs.find(r => r.cash_id === cj.data.entry.id);
+check("cash job in the jobs table", row && row.profit === 14000 && row.number === "Cash", row);
+const undo = await call(`/api/cash/${v.data.moves.find(m => m.kind === "invoice").id}`, { method: "DELETE" });
+const doc3 = await call(`/api/documents/${inv2.data.document.id}`);
+check("undoing the cash payment re-opens the invoice", undo.data.balance === 14500 && doc3.data.document.status === "sent" && doc3.data.document.paid_pence === 0, { b: undo.data, s: doc3.data.document.status });
+
 done();

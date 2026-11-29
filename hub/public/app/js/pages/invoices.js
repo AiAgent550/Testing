@@ -284,6 +284,11 @@ async function renderEditor(view, id, { kind, jobId, navigate }) {
     h("a.btn", { href: `/api/documents/${encodeURIComponent(doc.id)}/pdf`, target: "_blank", rel: "noopener" }, icon("invoice"), t("View PDF")),
     h("a.btn", { href: `/api/documents/${encodeURIComponent(doc.id)}/pdf?download=1` }, t("Download")),
     isInvoice && !locked && doc.status !== "paid" ? act(t("Mark paid"), null, () => setStatus("paid", t("Marked as paid."))) : null,
+    isInvoice && !locked && doc.status !== "paid" ? act(`💷 ${t("Paid in cash")}`, null, async () => {
+      if (!confirm(t("Mark {number} as paid in cash ({amount})? The cash goes into the vault.", { number: doc.number, amount: fmtMoney(doc.total_pence - doc.paid_pence) }))) return;
+      await api(`/api/documents/${encodeURIComponent(doc.id)}/paid-cash`, { method: "POST" });
+      toast(t("Paid in cash. Added to the vault.")); renderEditor(view, doc.id, { navigate });
+    }) : null,
     isInvoice && doc.status === "draft" ? act(t("Mark sent"), null, () => setStatus("sent", t("Marked as sent."))) : null,
     !isInvoice && !locked ? act(t("Turn into invoice"), null, async () => {
       const res = await api(`/api/documents/${encodeURIComponent(doc.id)}/convert`, { method: "POST" });

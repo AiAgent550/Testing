@@ -50,15 +50,16 @@ export async function render(view, { navigate }) {
     body.replaceChildren(
       // ---- headline numbers ----
       h("section.cc-kpis",
-        kpi(t("Invoiced"), pounds(k.invoiced), tn2(k.invoices), spark(d.trend.map(m => m.invoiced), SERIES.invoiced)),
+        kpi(t("Takings"), pounds(k.invoiced), k.cash_jobs ? t("{invoices} · {cash} cash", { invoices: tn2(k.invoices), cash: money(k.cash_jobs) }) : tn2(k.invoices), spark(d.trend.map(m => m.invoiced), SERIES.invoiced)),
         kpi(t("Collected"), pounds(k.collected), null, spark(d.trend.map(m => m.collected), SERIES.invoiced)),
         kpi(t("Still owed"), pounds(k.outstanding), k.overdue_count ? h("span.cc-bad", "⚠ ", t("{n} overdue · {amount}", { n: k.overdue_count, amount: money(k.overdue_pence) })) : t("Nothing overdue")),
         kpi(t("Profit"), pounds(k.net_profit), t("{gross} from jobs, less {costs} costs and expenses", { gross: money(k.gross_profit), costs: money(k.running_costs + k.other_expenses) }), spark(d.trend.map(m => m.profit), SERIES.profit), k.net_profit < 0),
         kpi(t("Per hour"), k.per_hour == null ? "–" : `${pounds(k.per_hour)}/h`, k.per_hour == null ? t("Start timers on jobs to see this") : t("profit per hour worked")),
+        kpi(t("Cash vault"), pounds(k.cash_vault), t("cash in hand"), null, k.cash_vault < 0, () => vaultSheet()),
         kpi(t("Workshop"), `${k.hours} h`, t("{jobs} jobs done · avg {avg}", { jobs: k.jobs_done, avg: money(k.avg_invoice) }))),
       // ---- earnings + now ----
       h("section.cc-row",
-        card("cc-span-8", t("Earnings, last 12 months"), legend([[SERIES.invoiced, t("Invoiced")], [SERIES.profit, t("Profit")]]), trendChart(d.trend)),
+        card("cc-span-8", t("Earnings, last 12 months"), legend([[SERIES.invoiced, t("Takings")], [SERIES.profit, t("Profit")]]), trendChart(d.trend)),
         card("cc-span-4", t("Workshop now"), h("span.cc-live", "● ", t("Live")), nowPanel(d.now))),
       // ---- mix ----
       h("section.cc-row",
@@ -70,8 +71,9 @@ export async function render(view, { navigate }) {
         card("cc-span-8", t("Jobs: profit per hour"), null, jobsTable(d.jobs)),
         card("cc-span-4", t("Unpaid invoices"), null, unpaid(d.now.unpaid))),
       h("section.cc-row",
-        card("cc-span-6", t("Expenses"), h("button.btn.small", { type: "button", onclick: () => expenseSheet(null) }, icon("plus"), t("Add expense")), expensesPanel(d.expenses, d.expenses_total)),
-        card("cc-span-6", t("Running costs and subscriptions"), h("button.btn.small", { type: "button", onclick: () => costSheet(null) }, icon("plus"), t("Add")), costsPanel(d.costs))),
+        card("cc-span-4", t("Cash vault"), h("button.btn.small", { type: "button", onclick: () => cashSheet(null, { kind: "job" }) }, icon("plus"), t("Cash job")), vaultPanel(k.cash_vault)),
+        card("cc-span-4", t("Expenses"), h("button.btn.small", { type: "button", onclick: () => expenseSheet(null) }, icon("plus"), t("Add expense")), expensesPanel(d.expenses, d.expenses_total)),
+        card("cc-span-4", t("Running costs and subscriptions"), h("button.btn.small", { type: "button", onclick: () => costSheet(null) }, icon("plus"), t("Add")), costsPanel(d.costs))),
       h("section.cc-row",
         card("cc-span-12", t("Latest jobs"), h("a.btn.small.ghost", { href: "#/jobs" }, t("All jobs")), latestJobsPanel(d.latest_jobs || []))),
     );
@@ -83,8 +85,8 @@ export async function render(view, { navigate }) {
   function card(cls, title, extra, content) {
     return h("article.cc-card", { class: cls }, h("header.cc-card-head", h("h2", title), extra), content);
   }
-  function kpi(label, value, sub, sparkEl, bad) {
-    return h("div.cc-kpi", h("span.cc-kpi-label", label), h("strong.cc-kpi-value", { class: bad ? "neg" : "" }, value), sub ? h("span.cc-kpi-sub", sub) : null, sparkEl);
+  function kpi(label, value, sub, sparkEl, bad, onclick) {
+    return h(onclick ? "button.cc-kpi.cc-kpi-btn" : "div.cc-kpi", onclick ? { type: "button", onclick } : {}, h("span.cc-kpi-label", label), h("strong.cc-kpi-value", { class: bad ? "neg" : "" }, value), sub ? h("span.cc-kpi-sub", sub) : null, sparkEl);
   }
   function tn2(n) { return n === 1 ? t("1 invoice") : t("{n} invoices", { n }); }
   function legend(items) { return h("div.cc-legend", items.map(([c, l]) => h("span", h("i", { style: `background:${c}` }), l))); }
@@ -123,7 +125,7 @@ export async function render(view, { navigate }) {
       const i = Number(r.dataset.i), m = months[i], cx = L + i * bw + bw / 2;
       cross.setAttribute("x1", cx); cross.setAttribute("x2", cx); cross.setAttribute("visibility", "visible");
       showTip(e, [h("strong", new Date(`${m.month}-15T12:00:00Z`).toLocaleDateString(undefined, { month: "long", year: "numeric" })),
-        h("span", h("i", { style: `background:${SERIES.invoiced}` }), `${t("Invoiced")} ${money(m.invoiced)}`),
+        h("span", h("i", { style: `background:${SERIES.invoiced}` }), `${t("Takings")} ${money(m.invoiced)}`),
         h("span", h("i", { style: `background:${SERIES.profit}` }), `${t("Profit")} ${money(m.profit)}`),
         h("span.muted", `${t("Collected")} ${money(m.collected)}`)]);
     });
@@ -181,8 +183,8 @@ export async function render(view, { navigate }) {
       h("tbody", rows.map(r => {
         const [color, label] = CAT[r.category || "uncategorised"] || CAT.other;
         const good = r.per_hour != null && r.per_hour >= target * 100;
-        return h("tr", { onclick: () => breakdown(r.invoice_id), title: t("See the profit breakdown") },
-          h("td", h("div", { style: "display:flex;gap:8px;align-items:center;flex-wrap:wrap" }, r.reg ? plate(r.reg) : null, h("span", r.car || r.customer)), h("span.cc-sub", `${r.number} · ${fmtDay(r.date)}${r.paid ? "" : ` · ${t("unpaid")}`}`)),
+        return h("tr", { onclick: () => (r.cash_id ? openCash(r.cash_id) : breakdown(r.invoice_id)), title: t("See the profit breakdown") },
+          h("td", h("div", { style: "display:flex;gap:8px;align-items:center;flex-wrap:wrap" }, r.reg ? plate(r.reg) : null, h("span", r.car || r.customer)), h("span.cc-sub", `${r.cash_id ? `💷 ${t("Cash")}` : r.number} · ${fmtDay(r.date)}${r.paid ? "" : ` · ${t("unpaid")}`}`)),
           h("td", h("span.cc-type", h("i", { style: `background:${color}` }), t(label))),
           h("td.num", money(r.total)), h("td.num", money(r.parts_margin)), h("td.num", money(r.profit)),
           h("td.num", r.hours ? `${r.hours}` : "–"),
@@ -192,9 +194,10 @@ export async function render(view, { navigate }) {
   }
   function unpaid(list) {
     if (!list.length) return h("p.cc-empty", t("Everything's paid. 👌"));
-    return h("div.stack", { style: "gap:8px" }, list.map(dd => h("a.cc-unpaid", { href: `#/invoices/${dd.id}` },
+    return h("div.stack", { style: "gap:8px" }, list.map(dd => h("div.cc-unpaid-row", h("a.cc-unpaid", { href: `#/invoices/${dd.id}` },
       h("span", h("strong", dd.number), " ", dd.vehicle_reg ? plate(dd.vehicle_reg) : null, h("span.cc-sub", `${dd.bill_name} · ${fmtDay(dd.issue_date)}`)),
-      h("span", { class: dd.overdue ? "cc-bad" : "" }, dd.overdue ? "⚠ " : "", money(dd.total_pence - dd.paid_pence)))));
+      h("span", { class: dd.overdue ? "cc-bad" : "" }, dd.overdue ? "⚠ " : "", money(dd.total_pence - dd.paid_pence))),
+      h("button.btn.small.ghost", { type: "button", title: t("Paid in cash"), onclick: () => paidCash(dd) }, "💷"))));
   }
   const STATUS = { open: t("Open"), in_progress: t("In progress"), waiting_parts: t("Waiting for parts"), completed: t("Completed"), cancelled: t("Cancelled") };
   const carName = v => [v?.year, v?.make, v?.model].filter(Boolean).join(" ");
@@ -368,7 +371,7 @@ export async function render(view, { navigate }) {
       h("p", { style: "margin:0" }, h("strong", money(total)), " ", h("span.muted", t("in this period"))),
       list.length ? h("div.cc-scroll", h("table.cc-grid", h("tbody", list.map(e => h("tr", { onclick: () => expenseSheet(e) },
         h("td", h("strong", e.description), h("span.cc-sub", [fmtDay(e.day), t((EXP_CATS.find(x => x[0] === e.category) || [, "Other"])[1]), e.doc_number ? `${e.doc_number}${e.job_reg ? ` ${e.job_reg}` : ""}` : e.job_ref ? `${e.job_ref}${e.job_reg ? ` ${e.job_reg}` : ""}` : t("General")].join(" · "))),
-        h("td.num", money(e.amount_pence))))))) 
+        h("td.num", e.paid_cash ? "💷 " : "", money(e.amount_pence))))))) 
         : h("p.cc-empty", { style: "margin:0" }, t("Add one-off spending here: tools, consumables, fuel, a part bought for cash. Link it to a job and it comes off that job's profit.")));
   }
   function expenseSheet(e, preset = {}) {
@@ -383,9 +386,11 @@ export async function render(view, { navigate }) {
     const link = h("select.input", { name: "document_id" }, h("option", { value: "" }, t("Not linked (general expense)")),
       invs.map(i => h("option", { value: i.id, selected: i.id === docId }, [i.number, i.vehicle_reg, i.bill_name].filter(Boolean).join(" · "))));
     const notes = h("textarea.input", { name: "notes", rows: 2, maxlength: 300 }, e?.notes || "");
+    const fromVault = h("input", { type: "checkbox", checked: !!e?.paid_cash });
     const form = h("form.form", { id: "expense-form", novalidate: true }, field(t("What"), desc),
       h("div.form-row", field(t("Amount £"), amount), field(t("Date"), day)),
       h("div.form-row", field(t("Type"), cat), field(t("Job / invoice"), link)),
+      h("label", { style: "display:flex;gap:10px;align-items:center" }, fromVault, t("Paid with cash from the vault")),
       field(t("Notes (optional)"), notes));
     const save = h("button.btn.primary", { type: "submit", form: "expense-form" }, t("Save"));
     const del = e ? h("button.btn.danger", { type: "button", onclick: async () => {
@@ -400,8 +405,103 @@ export async function render(view, { navigate }) {
       if (!amount.value.trim() || !Number.isFinite(p) || p < 0) return showFieldErrors(form, { fields: { amount_pence: t("Check this amount.") } });
       const chosen = invs.find(i => i.id === link.value);
       const bodyData = { description: desc.value.trim(), amount_pence: p, day: day.value || today, category: cat.value, document_id: link.value || null,
-        job_id: link.value ? (chosen?.job_id ?? (link.value === preset.document_id ? preset.job_id : e?.job_id) ?? null) : (e && !e.document_id ? e.job_id : null), notes: notes.value.trim() || null };
+        job_id: link.value ? (chosen?.job_id ?? (link.value === preset.document_id ? preset.job_id : e?.job_id) ?? null) : (e && !e.document_id ? e.job_id : null), notes: notes.value.trim() || null, paid_cash: fromVault.checked };
       try { await api(e ? `/api/expenses/${e.id}` : "/api/expenses", { method: e ? "PATCH" : "POST", body: bodyData }); close(); toast(t("Saved.")); load(); }
+      catch (err) { showFieldErrors(form, err); toast(err.message, "bad"); }
+    });
+  }
+
+  // ---------- cash ----------
+  const CASH_KINDS = [["job", t("Cash job")], ["in", t("Put in")], ["out", t("Take out")], ["banked", t("Paid into bank")]];
+  const CASH_LABEL = { job: t("Cash job"), invoice: t("Invoice paid in cash"), in: t("Put in"), out: t("Taken out"), banked: t("Paid into bank"), expense: t("Expense") };
+  const signed = n => `${n >= 0 ? "+" : "−"}${money(Math.abs(n))}`;
+
+  function vaultPanel(balance) {
+    return h("div.stack", { style: "gap:12px" },
+      h("button.cc-vault", { type: "button", onclick: () => vaultSheet() },
+        h("span.cc-kpi-label", t("Cash in hand")), h("strong", { class: balance < 0 ? "cc-bad" : "" }, money(balance)), h("span.cc-sub", t("Tap to see every movement"))),
+      h("div.cc-vault-actions",
+        h("button.btn.small", { type: "button", onclick: () => cashSheet(null, { kind: "in" }) }, t("Put in")),
+        h("button.btn.small", { type: "button", onclick: () => cashSheet(null, { kind: "out" }) }, t("Take out")),
+        h("button.btn.small", { type: "button", onclick: () => cashSheet(null, { kind: "banked" }) }, t("Paid into bank"))),
+      h("p.cc-sub", { style: "margin:0" }, t("Invoices marked 💷 paid in cash and expenses paid from the vault update it too.")));
+  }
+
+  async function vaultSheet() {
+    let v; try { v = await api("/api/cash"); } catch (err) { return toast(err.message, "bad"); }
+    const content = h("div.stack", { style: "gap:14px" },
+      h("div.cc-bd-hero",
+        h("div", h("span.cc-kpi-label", t("Cash in hand")), h("strong.cc-bd-big", { class: v.balance < 0 ? "cc-bad" : "" }, money(v.balance))),
+        h("div", h("span.cc-kpi-label", t("In this month")), h("strong.cc-bd-mid", money(v.month.in))),
+        h("div", h("span.cc-kpi-label", t("Out this month")), h("strong.cc-bd-mid", money(v.month.out)))),
+      v.moves.length ? h("table.cc-bd-table", h("tbody", v.moves.map(m => h("tr", { style: "cursor:pointer", onclick: () => { close(); m.source === "expense" ? expenseSheet({ ...m, job_reg: m.reg }) : cashSheet(m); } },
+        h("td", h("strong", m.description), h("span.cc-sub", [fmtDay(m.day), CASH_LABEL[m.kind] || m.kind, m.reg].filter(Boolean).join(" · "))),
+        h("td.num", { class: m.signed >= 0 ? "cc-good" : "cc-bad" }, signed(m.signed))))))
+        : h("p.cc-empty", t("No cash yet. Add a cash job or put cash in to start.")));
+    const close = sheet(t("Cash vault"), content, [
+      h("button.btn", { type: "button", onclick: () => { close(); cashSheet(null, { kind: "out" }); } }, t("Take out")),
+      h("button.btn.primary", { type: "button", onclick: () => { close(); cashSheet(null, { kind: "job" }); } }, icon("plus"), t("Cash job")),
+    ]);
+  }
+
+  async function openCash(id) {
+    try { const v = await api("/api/cash"); const m = v.moves.find(x => x.id === id); if (m) cashSheet(m); } catch (err) { toast(err.message, "bad"); }
+  }
+
+  async function paidCash(dd) {
+    if (!confirm(t("Mark {number} as paid in cash ({amount})? The cash goes into the vault.", { number: dd.number, amount: money(dd.total_pence - dd.paid_pence) }))) return;
+    try { await api(`/api/documents/${dd.id}/paid-cash`, { method: "POST" }); toast(t("Paid in cash. Added to the vault.")); load(); } catch (err) { toast(err.message, "bad"); }
+  }
+
+  async function cashSheet(e, preset = {}) {
+    if (e?.kind === "invoice") {
+      const close = sheet(e.description, h("div.stack", { style: "gap:10px" },
+        h("p", { style: "margin:0" }, t("{amount} paid in cash on {day}.", { amount: money(e.amount_pence), day: fmtDay(e.day) })),
+        h("p.cc-sub", { style: "margin:0" }, t("Deleting this puts the invoice back to unpaid and takes the cash out of the vault."))), [
+        h("button.btn.danger", { type: "button", onclick: async () => {
+          if (!confirm(t("Undo this cash payment?"))) return;
+          try { await api(`/api/cash/${e.id}`, { method: "DELETE" }); close(); load(); } catch (err) { toast(err.message, "bad"); }
+        } }, t("Undo payment")),
+        h("button.btn.primary", { type: "button", onclick: () => { close(); navigate(`#/invoices/${e.document_id}`); } }, t("Open invoice"))]);
+      return;
+    }
+    let jobs = [];
+    try { jobs = (await api("/api/jobs")).jobs || []; } catch {}
+    const today = new Date().toISOString().slice(0, 10);
+    let kind = e?.kind || preset.kind || "job";
+    const seg = segmented(CASH_KINDS, kind, v => { kind = v; sync(); });
+    const desc = h("input.input", { name: "description", maxlength: 160, value: e?.description || "" });
+    const amount = h("input.input", { name: "amount_pence", inputmode: "decimal", value: e ? (e.amount_pence / 100).toFixed(2) : "", placeholder: "0.00" });
+    const day = h("input.input", { name: "day", type: "date", value: e?.day || today });
+    const cat = h("select.input", { name: "category" }, Object.entries(CAT).filter(([k]) => k !== "uncategorised").map(([v, [, l]]) => h("option", { value: v, selected: (e?.category || "mechanical") === v }, t(l))));
+    const partsCost = h("input.input", { name: "parts_cost_pence", inputmode: "decimal", value: e?.parts_cost_pence ? (e.parts_cost_pence / 100).toFixed(2) : "", placeholder: "0.00" });
+    const job = h("select.input", { name: "job_id" }, h("option", { value: "" }, t("No job")),
+      jobs.map(j => h("option", { value: j.id, selected: j.id === e?.job_id }, [j.ref, j.reg, jobTitle(j.title)].filter(Boolean).join(" · "))));
+    const jobOnly = h("div.stack", { style: "gap:14px" },
+      h("div.form-row", field(t("Job type"), cat), field(t("Parts cost £ (what we paid)"), partsCost)),
+      field(t("Link to a job (optional)"), job));
+    const form = h("form.form", { id: "cash-form", novalidate: true }, seg.el, field(t("What"), desc),
+      h("div.form-row", field(t("Amount £"), amount), field(t("Date"), day)), jobOnly);
+    function sync() {
+      jobOnly.hidden = kind !== "job";
+      desc.placeholder = { job: t("e.g. Dave, Golf brake pads"), in: t("e.g. Float for the till"), out: t("e.g. Wages, Krzysztof"), banked: t("e.g. Paid in at the bank") }[kind];
+    }
+    sync();
+    const save = h("button.btn.primary", { type: "submit", form: "cash-form" }, t("Save"));
+    const del = e ? h("button.btn.danger", { type: "button", onclick: async () => {
+      if (!confirm(t("Delete {name}?", { name: e.description }))) return;
+      try { await api(`/api/cash/${e.id}`, { method: "DELETE" }); close(); load(); } catch (err) { toast(err.message, "bad"); }
+    } }, t("Delete")) : null;
+    const close = sheet(e ? e.description : t("Cash vault"), form, [del, save].filter(Boolean));
+    const pence = el => Math.round(Number(el.value.replace(/[£\s,]/g, "") || 0) * 100);
+    form.addEventListener("submit", async ev => {
+      ev.preventDefault();
+      const p = pence(amount);
+      if (!desc.value.trim()) return showFieldErrors(form, { fields: { description: t("Required.") } });
+      if (!Number.isFinite(p) || p <= 0) return showFieldErrors(form, { fields: { amount_pence: t("Check this amount.") } });
+      const bodyData = { kind, description: desc.value.trim(), amount_pence: p, day: day.value || today,
+        category: kind === "job" ? cat.value : null, parts_cost_pence: kind === "job" ? Math.max(0, pence(partsCost)) : 0, job_id: kind === "job" ? job.value || null : null };
+      try { await api(e ? `/api/cash/${e.id}` : "/api/cash", { method: e ? "PATCH" : "POST", body: bodyData }); close(); toast(t("Saved.")); load(); }
       catch (err) { showFieldErrors(form, err); toast(err.message, "bad"); }
     });
   }
