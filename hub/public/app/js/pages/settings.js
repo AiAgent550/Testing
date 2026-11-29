@@ -98,6 +98,7 @@ export async function render(view) {
         h("div.list", integrations.map(i => h("div.row", h("span.title", t(i.label)), chip(i.connected ? "confirmed" : "draft", i.connected ? t("Connected") : t("Not connected"))))),
         h("p.muted.small", { style: "margin:0" }, t("Services are connected by adding their keys to the Hub's secure settings on Cloudflare. Features that need a service keep working in a simpler way until it's connected.")),
       ),
+      toolsCard(),
       h("section.card.stack", h("h2.h2", t("Business details")), bizForm),
       h("section.card.stack", h("h2.h2", t("Opening hours")), hoursForm),
     ),
@@ -232,4 +233,36 @@ async function notificationsCard() {
 
   await draw();
   return card;
+}
+
+/** Diagnostic tools and the fee each adds to a job's labour (e.g. Launch £30). */
+function toolsCard() {
+  const list = h("div.stack", { style: "gap:8px" });
+  const pounds = p => (p / 100).toFixed(2);
+  const pence = v => { const n = Number(String(v).replace(/[£\s]/g, "").replace(",", ".")); return Number.isFinite(n) && n >= 0 ? Math.round(n * 100) : null; };
+  async function load() {
+    const { equipment } = await api("/api/equipment");
+    list.replaceChildren(equipment.map(e => {
+      const fee = h("input.input", { inputmode: "decimal", value: pounds(e.fee_pence), style: "max-width:110px;text-align:right" });
+      const save = async body => { try { await api(`/api/equipment/${encodeURIComponent(e.id)}`, { method: "PATCH", body }); toast(t("Saved.")); load(); } catch (err) { toast(err.message, "bad"); } };
+      fee.addEventListener("change", () => { const p = pence(fee.value); if (p === null) return toast(t("Check this amount."), "bad"); save({ fee_pence: p }); });
+      return h("div", { style: `display:flex;align-items:center;gap:10px;flex-wrap:wrap;opacity:${e.active ? 1 : 0.5}` },
+        h("strong", { style: "flex:1 1 140px" }, e.name), h("span.muted.small", "£"), fee,
+        h("button.btn.small.ghost", { type: "button", onclick: () => save({ active: !e.active }) }, e.active ? t("Hide") : t("Show")));
+    }));
+  }
+  const name = h("input.input", { placeholder: t("e.g. Xentry") });
+  const fee = h("input.input", { inputmode: "decimal", placeholder: "0.00", style: "max-width:110px" });
+  const add = h("button.btn.small", { type: "button", onclick: async () => {
+    const p = pence(fee.value || "0");
+    if (!name.value.trim() || p === null) return toast(t("Add a name and a fee."), "bad");
+    try { await api("/api/equipment", { method: "POST", body: { name: name.value.trim(), fee_pence: p } }); name.value = ""; fee.value = ""; load(); }
+    catch (err) { toast(err.message, "bad"); }
+  } }, t("Add tool"));
+  load().catch(err => list.replaceChildren(h("p.hint", err.message)));
+  return h("section.card.stack",
+    h("h2.h2", t("Diagnostic tools and fees")),
+    h("p.muted.small", { style: "margin:0" }, t("Tick these on a job and the fee goes onto its labour. Changing a price doesn't change jobs already done.")),
+    list,
+    h("div", { style: "display:flex;gap:8px;flex-wrap:wrap;align-items:center" }, name, fee, add));
 }

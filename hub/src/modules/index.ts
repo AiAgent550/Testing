@@ -14,5 +14,6 @@ import invoices from "./invoices";
 import mail from "./mail";
 import calendar from "./calendar";
 import parts from "./parts";
+import workshop from "./workshop";
 
-export const modules: Module[] = [auth, system, customers, vehicles, bookings, jobs, ai, leads, social, notifications, invoices, mail, calendar, parts];
+export const modules: Module[] = [auth, system, customers, vehicles, bookings, jobs, ai, leads, social, notifications, invoices, mail, calendar, parts, workshop];

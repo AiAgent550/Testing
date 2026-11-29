@@ -159,6 +159,8 @@ async function renderDetail(view, id, { navigate, refreshCounts }) {
   const aiBox = h("div.stack");
   const moneyBox = h("div.stack");
   const partsBox = h("div.stack");
+  const timerBox = h("div.stack");
+  const toolsBox = h("div.stack");
 
   async function patch(body, okText) {
     const { job } = await api(base, { method: "PATCH", body });
@@ -444,6 +446,86 @@ async function renderDetail(view, id, { navigate, refreshCounts }) {
       sent.length ? [h("h3", { style: "margin:6px 0 0;font:600 13px/1.3 var(--body);color:var(--mist)" }, t("Emails sent")), h("div.list", sent)] : null,
     );
   }
+  // ---- time on the job: start / pause per person, one running timer each ----
+  let ws = null, tick = null;
+  const dur = sec => { const m = Math.floor(sec / 60); return m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min`; };
+  async function loadWorkshop() {
+    try { ws = await api(`${base}/workshop`); } catch (err) { timerBox.replaceChildren(h("p.hint", err.message)); return; }
+    drawTimer(); drawTools();
+  }
+  function drawTimer() {
+    clearInterval(tick);
+    const mineRunning = ws.running_mine;
+    const live = h("strong", { style: "font:600 28px/1 var(--mono);letter-spacing:.04em" });
+    const base0 = mineRunning ? Math.round((Date.now() - Date.parse(mineRunning.started_at)) / 1000) : 0;
+    const t0 = Date.now();
+    const show = () => { const sec = base0 + Math.round((Date.now() - t0) / 1000); live.textContent = `${String(Math.floor(sec / 3600)).padStart(2, "0")}:${String(Math.floor(sec / 60) % 60).padStart(2, "0")}:${String(sec % 60).padStart(2, "0")}`; };
+    if (mineRunning) { show(); tick = setInterval(show, 1000); }
+    const btn = h("button.btn", { type: "button", class: mineRunning ? "" : "primary", style: "min-height:56px;flex:1 1 160px;font-size:13px", onclick: async () => {
+      btn.disabled = true;
+      try {
+        const res = await api(`${base}/timer/${mineRunning ? "pause" : "start"}`, { method: "POST" });
+        ws = res; drawTimer();
+        toast(mineRunning ? t("Timer paused.") : res.paused_job_id ? t("Timer started. Your other job was paused.") : t("Timer started."));
+      } catch (err) { toast(err.message, "bad"); btn.disabled = false; }
+    } }, mineRunning ? t("⏸ Pause") : t("▶ Start working"));
+    timerBox.replaceChildren(
+      h("div", { style: "display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap" }, sectionTitle(t("Time on this job"), "today"),
+        h("button.btn.small.ghost", { type: "button", onclick: addTimeSheet }, icon("plus"), t("Add time"))),
+      h("div", { style: "display:flex;align-items:center;gap:14px;flex-wrap:wrap" }, mineRunning ? live : null, btn),
+      ws.running_others.map(o => h("p.muted.small", { style: "margin:0" }, t("{name} is working on this now.", { name: o.user_name.split(" ")[0] }))),
+      h("p", { style: "margin:0;font-size:14px" }, h("strong", t("Total {time}", { time: dur(ws.total_seconds) })),
+        ws.by_user.length > 1 ? ` · ${ws.by_user.map(b => `${b.name.split(" ")[0]} ${dur(b.seconds)}`).join(" · ")}` : ""),
+      ws.entries.length ? h("details", h("summary.muted.small", { style: "cursor:pointer" }, tn(ws.entries.length, "{n} time entry|{n} time entries")),
+        h("div.list", { style: "margin-top:8px" }, ws.entries.map(e => h("div.row",
+          h("span.title", `${e.user_name.split(" ")[0]} · ${dur(e.seconds)}${e.ended_at ? "" : ` · ${t("running")}`}${e.manual ? ` · ${t("added by hand")}` : ""}`),
+          h("button.btn.small.ghost", { type: "button", "aria-label": t("Delete"), onclick: async () => {
+            if (!confirm(t("Delete this time entry?"))) return;
+            try { ws = await api(`${base}/time/${encodeURIComponent(e.id)}`, { method: "DELETE" }); drawTimer(); } catch (err) { toast(err.message, "bad"); }
+          } }, "×"),
+          h("span.sub", `${fmtDay(e.started_at.slice(0, 10))} ${new Date(e.started_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}${e.ended_at ? `–${new Date(e.ended_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}` : ""}`))))) : null);
+  }
+  function addTimeSheet() {
+    const who = h("select.input", {}, users.map(u => h("option", { value: u.id }, u.name)));
+    const hours = h("input.input", { inputmode: "decimal", placeholder: "1.5" });
+    const day = h("input.input", { type: "date", value: new Date().toISOString().slice(0, 10) });
+    const form = h("form.form", { id: "add-time", novalidate: true }, field(t("Who"), who), h("div.form-row", field(t("Hours"), hours), field(t("Day"), day)));
+    const save = h("button.btn.primary", { type: "submit", form: "add-time" }, t("Add time"));
+    const close = sheet(t("Add time"), form, [save]);
+    form.addEventListener("submit", async e => {
+      e.preventDefault();
+      const mins = Math.round((Number(hours.value.replace(",", ".")) || 0) * 60);
+      if (mins < 1) return showFieldErrors(form, { fields: { minutes: t("Check this number.") } });
+      try { ws = await api(`${base}/time`, { method: "POST", body: { minutes: mins, user_id: who.value, day: day.value } }); close(); drawTimer(); toast(t("Time added.")); }
+      catch (err) { toast(err.message, "bad"); }
+    });
+  }
+  // ---- job type and diagnostic tools used (each tool's fee goes onto the labour) ----
+  const CATEGORIES = [["service", t("Service")], ["mechanical", t("Mechanical")], ["remap", t("Remap")], ["electrical", t("Electrical")], ["keys_coding", t("Keys & coding")], ["diagnostics", t("Diagnostics")], ["other", t("Other")]];
+  let allTools = null;
+  async function drawTools() {
+    if (!allTools) allTools = (await api("/api/equipment").catch(() => ({ equipment: [] }))).equipment.filter(e => e.active);
+    const used = new Set(ws.equipment.map(e => e.equipment_id));
+    const cat = h("div.flag-toggles", CATEGORIES.map(([v, label]) => h("button", { type: "button", "aria-pressed": String(d.job.category === v), onclick: async () => {
+      const next = d.job.category === v ? null : v;
+      try { await patch({ category: next }); d.job.category = next; drawTools(); } catch (err) { toast(err.message, "bad"); }
+    } }, label)));
+    const tools = h("div.flag-toggles", allTools.map(e => h("button", { type: "button", "aria-pressed": String(used.has(e.id)), onclick: async () => {
+      try {
+        ws = used.has(e.id)
+          ? await api(`${base}/equipment/${encodeURIComponent(e.id)}`, { method: "DELETE" })
+          : await api(`${base}/equipment`, { method: "POST", body: { equipment_id: e.id } });
+        drawTools();
+      } catch (err) { toast(err.message, "bad"); }
+    } }, e.fee_pence ? `${e.name} · ${fmtMoney(e.fee_pence)}` : e.name)));
+    toolsBox.replaceChildren(
+      h("h2.h2", t("Job type")), cat,
+      h("h3", { style: "margin:8px 0 0;font:600 13px/1.3 var(--body);color:var(--mist)" }, t("Diagnostic tools used")), tools,
+      h("p.muted.small", { style: "margin:0" }, ws.equipment_fee_pence
+        ? t("{amount} goes onto the labour when you make the invoice. Tool prices are in Settings.", { amount: fmtMoney(ws.equipment_fee_pence) })
+        : t("Tap the tools you used. Tool prices are in Settings.")));
+  }
+
   // ---- parts used on the job (from approved supplier invoices, or added by hand) ----
   async function loadParts() {
     try {
@@ -568,16 +650,18 @@ async function renderDetail(view, id, { navigate, refreshCounts }) {
     );
   }
 
-  drawStatus(); drawNotes(); drawPhotos(); drawAi(); drawMoney(); loadMoney(); loadParts();
+  drawStatus(); drawNotes(); drawPhotos(); drawAi(); drawMoney(); loadMoney(); loadParts(); loadWorkshop();
   view.replaceChildren(
     head,
     h("div.grid-2", { style: "align-items:start" },
       h("div.stack",
+        h("section.card.stack", timerBox),
         customerCard,
         vehicleCard,
         issueCard,
         h("section.card.stack", partsBox),
         h("section.card.stack", statusBox),
+        h("section.card.stack", toolsBox),
         scheduleCard,
         h("section.card.stack", h("h2.h2", t("Job details")), field(t("Assigned to"), assignee), carForm),
         h("section.card.stack", moneyBox),
@@ -590,6 +674,7 @@ async function renderDetail(view, id, { navigate, refreshCounts }) {
     ),
   );
   document.title = `${v?.reg ? formatReg(v.reg) : d.job.ref} · ${t("Jobs")} · Curve Hub`;
+  return () => clearInterval(tick); // stop the running clock when leaving the page
 }
 
 // ---------- edit job ----------

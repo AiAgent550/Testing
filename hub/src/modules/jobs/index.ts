@@ -19,6 +19,7 @@ import { engineLabel } from "../vehicles/names";
 import { formatReg, getJob, openJobForBooking, readVehicle, soft } from "./service";
 import { ACTIVE_STATUSES, canTransition, transitionStamps } from "./status";
 import { serveStored } from "../../lib/storage";
+import { stopJobTimers } from "../workshop";
 import { ALLOWED_DECLARED, MAX_PHOTO_BYTES, MAX_PREVIEW_BYTES, MAX_VIDEO_BYTES, VIDEO_DECLARED, sniffImage, sniffVideo } from "./files";
 
 const id = (prefix: string) => (v: unknown, f: string) => {
@@ -26,6 +27,8 @@ const id = (prefix: string) => (v: unknown, f: string) => {
   if (!s.startsWith(`${prefix}_`)) throw badRequest("Some fields need fixing.", { [f]: "Not a valid id." });
   return s;
 };
+
+export const JOB_CATEGORIES = ["service", "mechanical", "remap", "electrical", "keys_coding", "diagnostics", "other"] as const;
 
 const hhmm = () => (v: unknown, f: string) => {
   const s = str({ max: 5 })(v, f);
@@ -42,7 +45,7 @@ async function mustGetJob(ctx: Ctx): Promise<JobRow> {
 // ---------- list and detail ----------
 const LIST_SQL = `
   SELECT j.id, j.ref, j.title, j.status, j.assigned_to, j.booking_id, j.customer_id, j.vehicle_id, j.mileage,
-         j.scheduled_date, j.scheduled_time, j.duration_days, j.flags,
+         j.scheduled_date, j.scheduled_time, j.duration_days, j.flags, j.category,
          j.started_at, j.completed_at, j.created_at, j.updated_at,
          v.reg, v.make, v.model, v.year,
          c.name AS customer_name, c.phone AS customer_phone,
@@ -199,11 +202,13 @@ async function updateJob(ctx: Ctx) {
     scheduled_date: nullable(isoDate()),
     scheduled_time: nullable(hhmm()),
     duration_days: optional(int({ min: 1, max: 30 })),
+    category: nullable(oneOf(JOB_CATEGORIES)),
   });
   const rawBody = (await ctx.body()) as Record<string, unknown>;
   const patch: Record<string, unknown> = {
     title: input.title, description: input.description, mileage: input.mileage,
     scheduled_date: input.scheduled_date, scheduled_time: input.scheduled_date === null ? null : input.scheduled_time, duration_days: input.duration_days,
+    category: input.category,
   };
   // Quick status flags: switching one on writes a note, so the job's history shows who did what and when.
   const notesToAdd: string[] = [];
@@ -258,7 +263,7 @@ async function updateJob(ctx: Ctx) {
     patch.status = input.status;
     Object.assign(patch, transitionStamps(job, input.status!, t));
   }
-  const { sql, params } = updateSet(patch, ["title", "description", "mileage", "assigned_to", "status", "started_at", "completed_at", "customer_id", "vehicle_id", "scheduled_date", "scheduled_time", "duration_days", "flags"]);
+  const { sql, params } = updateSet(patch, ["title", "description", "mileage", "assigned_to", "status", "started_at", "completed_at", "customer_id", "vehicle_id", "scheduled_date", "scheduled_time", "duration_days", "flags", "category"]);
   if (!sql) return json({ job });
   await run(env, `UPDATE jobs SET ${sql}, updated_at = ? WHERE id = ?`, ...params, t, job.id);
   for (const body of notesToAdd) {
@@ -282,6 +287,7 @@ async function updateJob(ctx: Ctx) {
   const about = { ref: job.ref, title: updated.title, actor: user.name };
   const STATUS_KIND = { in_progress: "job_started", completed: "job_completed", cancelled: "job_cancelled" } as const;
   if (moving && input.status === "completed") jobAlert(ctx, job.id, "completed");
+  if (moving && (input.status === "completed" || input.status === "cancelled")) await stopJobTimers(env, job.id);
   if (moving && input.status! in STATUS_KIND) {
     await notify(env, { kind: STATUS_KIND[input.status as keyof typeof STATUS_KIND], actorId: user.id, link: `#/jobs/${job.id}`, tag: `job-${job.id}`, params: about }, ctx.exec);
   }

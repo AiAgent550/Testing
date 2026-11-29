@@ -11,6 +11,7 @@ import { addDays, totals, ukToday } from "./money";
 import { DOC_KINDS, INVOICE_STATUSES, QUOTE_STATUSES, documentPdf, getDocument, present, type DocumentRow } from "./service";
 import { formatReg } from "../jobs/service";
 import { jobParts } from "../parts";
+import { equipmentForInvoice } from "../workshop";
 import { draftLabour, labourText } from "./labour";
 import { randomToken, sha256Hex } from "../../lib/crypto";
 import { HttpError } from "../../lib/http";
@@ -248,7 +249,13 @@ async function prefillFromJob(ctx: Ctx) {
     vehicle_reg: v?.reg ? formatReg(v.reg) : null,
     vehicle_desc: v ? [v.year, v.make, v.model].filter(Boolean).join(" ") || null : null,
     // Approved parts on the job (cost incl. VAT + markup) start the invoice's lines.
-    lines: (await jobParts(ctx.env, job.id)).map(p => ({ kind: "part", description: p.description, qty: p.qty, unit: null, unit_pence: p.price_pence, cost_pence: p.cost_pence, markup_pct: p.markup_pct })),
+    lines: [
+      ...(await jobParts(ctx.env, job.id)).map(p => ({ kind: "part", description: p.description, qty: p.qty, unit: null, unit_pence: p.price_pence, cost_pence: p.cost_pence, markup_pct: p.markup_pct })),
+      // Diagnostic tools used on the job, with their fee, as their own labour line.
+      ...(await equipmentForInvoice(ctx.env, job.id).then(e => e.fee_pence > 0
+        ? [{ kind: "labour", description: ["Diagnostics and programming equipment", ...e.names.map(n => `\u2022 ${n}`)].join("\n"), qty: 1, unit: null, unit_pence: e.fee_pence, cost_pence: null, markup_pct: null }]
+        : [])),
+    ],
   });
 }
 

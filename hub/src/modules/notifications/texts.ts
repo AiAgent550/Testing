@@ -5,7 +5,7 @@ import type { Lang } from "../../lib/env";
 export const NOTIFY_KINDS = [
   "booking_new", "booking_confirmed", "booking_rescheduled", "booking_cancelled",
   "job_new", "job_assigned", "job_started", "job_completed", "job_cancelled", "job_note",
-  "lead_new", "social_failed", "parts_invoice", "test",
+  "lead_new", "social_failed", "parts_invoice", "timer_running", "test",
 ] as const;
 export type NotifyKind = (typeof NOTIFY_KINDS)[number];
 
@@ -16,7 +16,7 @@ export type PrefGroup = (typeof PREF_GROUPS)[number];
 export const GROUP_OF: Record<NotifyKind, PrefGroup | null> = {
   booking_new: "bookings_new", booking_confirmed: "bookings_changes", booking_rescheduled: "bookings_changes", booking_cancelled: "bookings_changes",
   job_new: "jobs_new", job_assigned: "jobs_assigned", job_started: "jobs_status", job_completed: "jobs_status", job_cancelled: "jobs_status",
-  job_note: "jobs_notes", lead_new: "leads", social_failed: "social", parts_invoice: "parts", test: null,
+  job_note: "jobs_notes", lead_new: "leads", social_failed: "social", parts_invoice: "parts", timer_running: "jobs_status", test: null,
 };
 
 type Texts = Record<string, string>;
@@ -48,6 +48,8 @@ const EN: Texts = {
   "social_failed.body": "{platform}: {error}",
   "parts_invoice.title": "Parts invoice for {reg}",
   "parts_invoice.body": "{supplier} · {total} · tap to check and approve",
+  "timer_running.title": "Still working on {ref}?",
+  "timer_running.body": "Your timer for {reg} has been running {hours} h. Tap to pause it.",
   "test.title": "Curve Hub notifications are on",
   "test.body": "This is a test. You'll be told here about bookings, jobs and leads.",
   // fallbacks for params
@@ -82,6 +84,8 @@ const PL: Texts = {
   "social_failed.body": "{platform}: {error}",
   "parts_invoice.title": "Faktura za części: {reg}",
   "parts_invoice.body": "{supplier} · {total} · stuknij, żeby sprawdzić i zatwierdzić",
+  "timer_running.title": "Nadal pracujesz nad {ref}?",
+  "timer_running.body": "Twój licznik dla {reg} działa od {hours} h. Stuknij, żeby go zatrzymać.",
   "test.title": "Powiadomienia Curve Hub są włączone",
   "test.body": "To jest test. Tutaj dostaniesz informacje o rezerwacjach, zleceniach i zapytaniach.",
   "someone": "ktoś",
