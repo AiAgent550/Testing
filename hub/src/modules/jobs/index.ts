@@ -7,8 +7,8 @@ import type { JobRow, JobStatus } from "../../lib/types";
 import { JOB_STATUSES } from "../../lib/types";
 import { audit } from "../../lib/audit";
 import { all, first, newId, nextRef, now, run, updateSet } from "../../lib/db";
-import { HttpError, badRequest, forbidden, json, notFound } from "../../lib/http";
-import { int, isoDate, nullable, oneOf, optional, parse, reg, str, vin } from "../../lib/validate";
+import { HttpError, badRequest, conflict, forbidden, json, notFound } from "../../lib/http";
+import { bool, int, isoDate, nullable, oneOf, optional, parse, reg, str, vin } from "../../lib/validate";
 import { FLAG_NOTES, cleanFlags, noteDay, parseFlags } from "./schedule";
 import { setBookingStatus } from "../bookings/service";
 import { changeRegistration, ensureVehicle, publicVehicle, retitleForReg, updateVehicle } from "../vehicles/service";
@@ -95,6 +95,38 @@ async function jobDetail(ctx: Ctx) {
     files: files.map(({ preview_key, ...f }) => fileView(job.id, { ...f, preview_key })),
     suggestion,
   });
+}
+
+// ---------- deleting a job ----------
+/** Deletes a job with its notes, photos, videos, parts, time and tools. Refused while it has a live invoice.
+ *  `parts_to_expense` keeps what its parts cost as one expense (e.g. parts for the company's own car). */
+async function deleteJob(ctx: Ctx) {
+  const { env } = ctx;
+  const user = userOf(ctx);
+  const job = await mustGetJob(ctx);
+  const { parts_to_expense } = parse(await ctx.body().catch(() => ({})) ?? {}, { parts_to_expense: optional(bool()) });
+  const inv = await first<{ number: string }>(env, "SELECT number FROM documents WHERE job_id = ? AND kind = 'invoice' AND status != 'void' AND status != 'draft' LIMIT 1", job.id);
+  if (inv) throw conflict(`${inv.number} is on this job. Void the invoice first.`);
+  const reg = job.vehicle_id ? (await first<{ reg: string }>(env, "SELECT reg FROM vehicles WHERE id = ?", job.vehicle_id))?.reg ?? null : null;
+  const parts = await first<{ n: number; cost: number }>(env, "SELECT COUNT(*) AS n, COALESCE(SUM(ROUND(qty * cost_pence)), 0) AS cost FROM job_parts WHERE job_id = ?", job.id);
+  let expenseId: string | null = null;
+  if (parts_to_expense && parts && parts.cost > 0) {
+    expenseId = newId("exp");
+    const t = now();
+    await run(env, "INSERT INTO expenses (id, day, description, category, amount_pence, notes, created_by, created_at, updated_at) VALUES (?, ?, ?, 'parts', ?, ?, ?, ?, ?)",
+      expenseId, t.slice(0, 10), `Parts: ${job.title}${reg ? ` (${reg})` : ""}`.slice(0, 120), parts.cost, `From deleted job ${job.ref}`, user.id, t, t);
+  }
+  const files = await all<{ r2_key: string; preview_key: string | null }>(env, "SELECT r2_key, preview_key FROM job_files WHERE job_id = ?", job.id);
+  const keys = files.flatMap(f => (f.preview_key ? [f.r2_key, f.preview_key] : [f.r2_key]));
+  for (let i = 0; i < keys.length; i += 900) await env.FILES.delete(keys.slice(i, i + 900));
+  // Draft invoices made for this job go too; supplier invoices stay, unlinked, so they can be matched again.
+  await env.DB.batch([
+    env.DB.prepare("DELETE FROM documents WHERE job_id = ? AND kind = 'invoice' AND status = 'draft'").bind(job.id),
+    env.DB.prepare("UPDATE supplier_invoices SET job_id = NULL, status = CASE WHEN status = 'approved' THEN 'unmatched' ELSE status END WHERE job_id = ?").bind(job.id),
+    env.DB.prepare("DELETE FROM jobs WHERE id = ?").bind(job.id),
+  ]);
+  await audit(env, user.id, "job.delete", "job", job.id, { ref: job.ref, title: job.title, reg, files: files.length, parts: parts?.n ?? 0, expense_id: expenseId });
+  return json({ ok: true, expense_id: expenseId, expense_pence: expenseId ? parts!.cost : 0 });
 }
 
 // ---------- email to the workshop inbox ([JOB] ...) ----------
@@ -481,6 +513,7 @@ const jobs: Module = {
     r.post("/api/jobs/from-booking/:bookingId", createFromBooking);
     r.get("/api/jobs/:id", jobDetail);
     r.patch("/api/jobs/:id", updateJob);
+    r.delete("/api/jobs/:id", deleteJob);
     r.patch("/api/jobs/:id/vehicle", updateJobVehicle);
     r.post("/api/jobs/:id/notes", addNote);
     r.patch("/api/jobs/:id/notes/:noteId", editNote);

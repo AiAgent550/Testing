@@ -3,6 +3,7 @@
 // recent photos and running costs. Everything comes from the same Hub data as the phone app, live.
 import { api, chip, field, fmtNumber, h, icon, jobTitle, plate, segmented, sheet, showFieldErrors, t, toast, translatable } from "../core.js";
 import { fmtDay, fmtMoney } from "../send.js";
+import { deleteJobSheet } from "./jobs.js";
 
 // Categorical colours for job types (validated for colour-blind separation and 3:1 contrast on the dark panel).
 const CAT = {
@@ -283,6 +284,7 @@ export async function render(view, { navigate }) {
               h("span.cc-sub", `${(n.author_name || "").split(" ")[0]} · ${fmtDay(n.created_at.slice(0, 10))}`), translatable(n.body))))
               : h("p.cc-sub", { style: "margin:0" }, t("No notes yet."))))));
     const close = sheet(`${j.ref} · ${jobTitle(j.title)}`, content, [
+      h("button.btn.danger", { type: "button", onclick: () => { close(); deleteJobSheet(j, v, load); } }, t("Delete job")),
       h("button.btn.primary", { type: "button", onclick: () => { close(); navigate(`#/jobs/${jobId}`); } }, t("Open full job")),
     ]);
     [...document.querySelectorAll(".sheet")].pop()?.classList.add("sheet-wide");

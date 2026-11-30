@@ -667,6 +667,10 @@ async function renderDetail(view, id, { navigate, refreshCounts }) {
         scheduleCard,
         h("section.card.stack", h("h2.h2", t("Job details")), field(t("Assigned to"), assignee), carForm),
         h("section.card.stack", moneyBox),
+        h("section.card.stack",
+          h("h2.h2", t("Delete job")),
+          h("p.muted.small", { style: "margin:0" }, t("For a job added by mistake, or one that isn't a customer job (like our own car).")),
+          h("button.btn.danger", { type: "button", onclick: () => deleteJobSheet(d.job, v, () => { refreshCounts?.(); navigate("#/jobs"); }) }, t("Delete job"))),
       ),
       h("div.stack",
         h("section.card.stack", aiBox),
@@ -677,6 +681,31 @@ async function renderDetail(view, id, { navigate, refreshCounts }) {
   );
   document.title = `${v?.reg ? formatReg(v.reg) : d.job.ref} · ${t("Jobs")} · Curve Hub`;
   return () => clearInterval(tick); // stop the running clock when leaving the page
+}
+
+// ---------- delete job ----------
+/** Asks before deleting a job; offers to keep its parts cost as an expense (e.g. parts for our own car). */
+export async function deleteJobSheet(job, vehicle, done) {
+  let parts = null;
+  try { parts = await api(`/api/jobs/${job.id}/parts`); } catch {}
+  const cost = parts?.totals?.cost_pence || 0;
+  const keep = h("input", { type: "checkbox", checked: true });
+  const name = [job.ref, vehicle?.reg ? formatReg(vehicle.reg) : null, jobTitle(job.title)].filter(Boolean).join(" · ");
+  const content = h("div.stack", { style: "gap:12px" },
+    h("p", { style: "margin:0" }, t("Delete {name}?", { name })),
+    h("p.muted.small", { style: "margin:0" }, t("Its notes, photos, videos, parts, time and tools are deleted too. This can't be undone.")),
+    cost ? h("label", { style: "display:flex;gap:10px;align-items:flex-start" }, keep,
+      h("span", t("Keep what the parts cost ({amount}) as an expense", { amount: fmtMoney(cost) }), h("span.muted.small", { style: "display:block" }, t("Tick this for our own car: the parts were still paid for.")))) : null);
+  const btn = h("button.btn.danger", { type: "button", onclick: async () => {
+    btn.disabled = true;
+    try {
+      const r = await api(`/api/jobs/${job.id}`, { method: "DELETE", body: { parts_to_expense: !!cost && keep.checked } });
+      close();
+      toast(r.expense_id ? t("Job deleted. Parts kept as a {amount} expense.", { amount: fmtMoney(r.expense_pence) }) : t("Job deleted."));
+      done?.();
+    } catch (err) { toast(err.message, "bad"); btn.disabled = false; }
+  } }, t("Delete job"));
+  const close = sheet(t("Delete job"), content, [btn]);
 }
 
 // ---------- edit job ----------
