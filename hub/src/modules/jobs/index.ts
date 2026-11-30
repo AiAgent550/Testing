@@ -122,7 +122,8 @@ async function deleteJob(ctx: Ctx) {
   // Draft invoices made for this job go too; supplier invoices stay, unlinked, so they can be matched again.
   await env.DB.batch([
     env.DB.prepare("DELETE FROM documents WHERE job_id = ? AND kind = 'invoice' AND status = 'draft'").bind(job.id),
-    env.DB.prepare("UPDATE supplier_invoices SET job_id = NULL, status = CASE WHEN status = 'approved' THEN 'unmatched' ELSE status END WHERE job_id = ?").bind(job.id),
+    // Kept as an expense: the supplier invoice is dealt with. Otherwise it goes back to "Parts to approve".
+    env.DB.prepare(`UPDATE supplier_invoices SET job_id = NULL, status = CASE WHEN ? THEN 'rejected' WHEN status = 'approved' THEN 'unmatched' ELSE status END WHERE job_id = ?`).bind(expenseId ? 1 : 0, job.id),
     env.DB.prepare("DELETE FROM jobs WHERE id = ?").bind(job.id),
   ]);
   await audit(env, user.id, "job.delete", "job", job.id, { ref: job.ref, title: job.title, reg, files: files.length, parts: parts?.n ?? 0, expense_id: expenseId });
