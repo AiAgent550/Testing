@@ -6,8 +6,8 @@
 import { api, chip, empty, h, icon, jobTitle, loading, pageHead, plate, segmented, t, tn, toast } from "../core.js";
 import { fmtDay, fmtMoney } from "../send.js";
 
-const STATUS = { pending: ["queued", "To approve"], unmatched: ["partial", "Pick the job"], failed: ["failed", "Couldn't read"], approved: ["sent", "Approved"], rejected: ["skipped", "Rejected"] };
-void [t("To approve"), t("Pick the job"), t("Couldn't read"), t("Approved"), t("Rejected")];
+const STATUS = { pending: ["queued", "To approve"], unmatched: ["partial", "Pick the job"], failed: ["failed", "Couldn't read"], approved: ["sent", "Approved"], rejected: ["skipped", "Not on a job"] };
+void [t("To approve"), t("Pick the job"), t("Couldn't read"), t("Approved"), t("Not on a job")];
 const statusChip = s => chip((STATUS[s] || [s])[0], t((STATUS[s] || [s, s])[1]));
 let filter = "open";
 
@@ -107,10 +107,10 @@ async function renderOne(view, id, { navigate, refreshCounts }) {
     } catch (err) { toast(err.message, "bad"); approve.disabled = false; }
   } }, icon("plus"), t("Approve and add to job"));
   const reject = h("button.btn.ghost", { type: "button", disabled: decided, onclick: async () => {
-    if (!confirm(t("Reject this invoice? Nothing is added to any job."))) return;
-    try { await api(`/api/parts/${encodeURIComponent(id)}/reject`, { method: "POST" }); toast(t("Rejected.")); refreshCounts?.(); navigate("#/parts"); }
+    if (!confirm(t("Keep this invoice off all jobs (e.g. a cash sale or our own use)? It still counts in the parts account."))) return;
+    try { await api(`/api/parts/${encodeURIComponent(id)}/reject`, { method: "POST" }); toast(t("Kept off jobs.")); refreshCounts?.(); navigate("#/parts"); }
     catch (err) { toast(err.message, "bad"); }
-  } }, t("Reject"));
+  } }, t("Not for a job"));
 
   view.replaceChildren(
     h("div", { style: "display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:12px" },

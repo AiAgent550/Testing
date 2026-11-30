@@ -221,6 +221,7 @@ async function command(ctx: Ctx) {
     expenses_total: expenseRows.filter(e => e.day >= from && e.day <= today).reduce((n, e) => n + e.amount_pence, 0),
     recent_invoices: recentDocs,
     latest_jobs: await latestJobs(env),
+    parts_account: await partsAccount(env, today),
   });
 }
 
@@ -257,6 +258,63 @@ async function deleteCost(ctx: Ctx) {
   if (!old) throw notFound("Cost");
   await run(ctx.env, "DELETE FROM costs WHERE id = ?", old.id);
   await audit(ctx.env, userOf(ctx).id, "cost.delete", "cost", old.id, { name: old.name });
+  return json({ ok: true });
+}
+
+/** Parts bought from suppliers: every supplier invoice (on a job or not, e.g. cash sales) week by week,
+ *  what's been paid off, and what's still owed to each supplier. */
+async function partsAccount(env: Ctx["env"], today: string) {
+  const weekStart = rangeStart("week", today);
+  const first8 = new Date(`${weekStart}T12:00:00Z`); first8.setUTCDate(first8.getUTCDate() - 7 * 7);
+  const from = first8.toISOString().slice(0, 10);
+  const DAY = "COALESCE(doc_date, substr(created_at, 1, 10))";
+  const [bySupplier, paidBy, weekly, invoices, payments] = await Promise.all([
+    all<{ supplier: string; invoiced: number; n: number }>(env, `SELECT COALESCE(supplier, 'Supplier') AS supplier, SUM(total_pence) AS invoiced, COUNT(*) AS n FROM supplier_invoices WHERE status != 'failed' AND total_pence IS NOT NULL GROUP BY 1`),
+    all<{ supplier: string; paid: number; last_day: string }>(env, "SELECT supplier, SUM(amount_pence) AS paid, MAX(day) AS last_day FROM supplier_payments GROUP BY supplier"),
+    all<{ day: string; total: number }>(env, `SELECT ${DAY} AS day, total_pence AS total FROM supplier_invoices WHERE status != 'failed' AND total_pence IS NOT NULL AND ${DAY} >= ?`, from),
+    all(env, `SELECT s.id, s.supplier, s.supplier_ref, ${DAY.replace(/doc_date|created_at/g, m => `s.${m}`)} AS day, s.total_pence, s.status, s.reg, s.is_credit, j.ref AS job_ref
+               FROM supplier_invoices s LEFT JOIN jobs j ON j.id = s.job_id WHERE s.status != 'failed' AND s.total_pence IS NOT NULL ORDER BY day DESC, s.created_at DESC LIMIT 40`),
+    all(env, "SELECT id, supplier, day, amount_pence, method, notes FROM supplier_payments ORDER BY day DESC, created_at DESC LIMIT 40"),
+  ]);
+  const weeks = Array.from({ length: 8 }, (_, i) => { const d = new Date(`${from}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + i * 7); return { week: d.toISOString().slice(0, 10), cost: 0, invoices: 0 }; });
+  for (const r of weekly) { const w = [...weeks].reverse().find(x => r.day >= x.week); if (w) { w.cost += r.total; w.invoices += 1; } }
+  const names = [...new Set([...bySupplier.map(s => s.supplier), ...paidBy.map(p => p.supplier)])];
+  const suppliers = names.map(name => {
+    const inv = bySupplier.find(s => s.supplier === name), paid = paidBy.find(p => p.supplier === name);
+    return { supplier: name, invoiced: inv?.invoiced ?? 0, invoices: inv?.n ?? 0, paid: paid?.paid ?? 0, owed: (inv?.invoiced ?? 0) - (paid?.paid ?? 0), last_paid: paid?.last_day ?? null };
+  }).sort((a, b) => b.owed - a.owed);
+  return { this_week: weeks[7].cost, this_week_invoices: weeks[7].invoices, last_week: weeks[6].cost, weeks, suppliers,
+    owed: suppliers.reduce((n, s) => n + s.owed, 0), invoices, payments };
+}
+
+// ---------- payments to parts suppliers ----------
+const PAY_SHAPE = { supplier: str({ min: 1, max: 80 }), day: isoDate(), amount_pence: int({ min: 1, max: 100_000_000 }), method: optional(oneOf(["bank", "card", "cash"] as const)), notes: nullable(str({ max: 200 })) };
+async function addPayment(ctx: Ctx) {
+  const user = userOf(ctx);
+  const c = parse(await ctx.body(), PAY_SHAPE);
+  const id = newId("spay"), t = now();
+  await run(ctx.env, "INSERT INTO supplier_payments (id, supplier, day, amount_pence, method, notes, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    id, c.supplier, c.day, c.amount_pence, c.method ?? "bank", c.notes ?? null, user.id, t, t);
+  await audit(ctx.env, user.id, "supplier_payment.add", "supplier_payment", id, c);
+  return json({ payment: await first(ctx.env, "SELECT * FROM supplier_payments WHERE id = ?", id) }, 201);
+}
+async function updatePayment(ctx: Ctx) {
+  const user = userOf(ctx);
+  const old = await first<{ id: string }>(ctx.env, "SELECT id FROM supplier_payments WHERE id = ?", ctx.params.id);
+  if (!old) throw notFound("Payment");
+  const c = parse(await ctx.body(), { ...PAY_SHAPE, supplier: optional(str({ min: 1, max: 80 })), day: optional(isoDate()), amount_pence: optional(int({ min: 1, max: 100_000_000 })) });
+  const cols: Record<string, unknown> = { supplier: c.supplier, day: c.day, amount_pence: c.amount_pence, method: c.method, notes: c.notes };
+  const keys = Object.keys(cols).filter(k => cols[k] !== undefined);
+  if (!keys.length) throw badRequest("Nothing to change.");
+  await run(ctx.env, `UPDATE supplier_payments SET ${keys.map(k => `${k} = ?`).join(", ")}, updated_at = ? WHERE id = ?`, ...keys.map(k => cols[k]), now(), old.id);
+  await audit(ctx.env, user.id, "supplier_payment.update", "supplier_payment", old.id, cols);
+  return json({ payment: await first(ctx.env, "SELECT * FROM supplier_payments WHERE id = ?", old.id) });
+}
+async function deletePayment(ctx: Ctx) {
+  const old = await first<{ id: string; amount_pence: number }>(ctx.env, "SELECT id, amount_pence FROM supplier_payments WHERE id = ?", ctx.params.id);
+  if (!old) throw notFound("Payment");
+  await run(ctx.env, "DELETE FROM supplier_payments WHERE id = ?", old.id);
+  await audit(ctx.env, userOf(ctx).id, "supplier_payment.delete", "supplier_payment", old.id, { amount_pence: old.amount_pence });
   return json({ ok: true });
 }
 
@@ -370,6 +428,9 @@ const reports: Module = {
     r.delete("/api/costs/:id", deleteCost);
     r.get("/api/reports/invoice/:id", invoiceBreakdown);
     r.get("/api/expenses", listExpenses);
+    r.post("/api/supplier-payments", addPayment);
+    r.patch("/api/supplier-payments/:id", updatePayment);
+    r.delete("/api/supplier-payments/:id", deletePayment);
     r.post("/api/expenses", addExpense);
     r.patch("/api/expenses/:id", updateExpense);
     r.delete("/api/expenses/:id", deleteExpense);

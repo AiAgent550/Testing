@@ -492,6 +492,19 @@ html[lang="pl"] .tabbar .nav-item > span:not(.badge) { padding: 0; }
 .cc-vault strong.cc-bad { color: var(--bad); }
 .cc-vault-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .cc-unpaid-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; align-items: center; }
+.cc-pa { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.2fr); gap: 18px; align-items: start; }
+@media (max-width: 1099px) { .cc-pa { grid-template-columns: minmax(0, 1fr); } }
+.cc-pa-col { display: grid; gap: 12px; min-width: 0; }
+.cc-pa-hero { display: grid; gap: 4px; }
+.cc-pa-hero strong { font: 600 24px/1.25 var(--display); color: var(--chrome); }
+.cc-pa-hero strong.cc-warn { color: var(--warn); } .cc-pa-hero strong.cc-good { color: var(--good); }
+.cc-pa-sup { display: flex; justify-content: space-between; gap: 10px; align-items: center; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; }
+.cc-pa-sup > div:first-child { display: grid; gap: 2px; min-width: 0; }
+.cc-pa-sup .btn { white-space: nowrap; }
+.cc-pw-bars { display: grid; grid-template-columns: repeat(8, 1fr); gap: 6px; height: 96px; }
+.cc-pw-bars span { display: grid; grid-template-rows: 1fr auto; align-items: end; justify-items: center; gap: 4px; cursor: default; }
+.cc-pw-bars i { width: 100%; max-width: 30px; border-radius: 4px 4px 0 0; background: linear-gradient(180deg, #f0a46f, #e76624); }
+.cc-pw-bars b { font: 500 9.5px var(--mono); color: var(--steel); white-space: nowrap; }
 .cc-table summary { cursor: pointer; font-size: 12.5px; color: var(--steel); margin-top: 6px; }
 .cc-table table { width: 100%; margin-top: 8px; font-size: 13px; border-collapse: collapse; }
 .cc-table th, .cc-table td { padding: 4px 6px; text-align: right; border-bottom: 1px solid #12161c; } .cc-table th:first-child, .cc-table td:first-child { text-align: left; }

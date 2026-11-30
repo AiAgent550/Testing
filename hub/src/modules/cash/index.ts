@@ -26,20 +26,24 @@ export async function vaultBalance(env: Env): Promise<number> {
   const r = await first<{ inn: number; out: number; exp: number }>(env,
     `SELECT (SELECT COALESCE(SUM(amount_pence), 0) FROM cash_entries WHERE kind IN ('job','invoice','in')) AS inn,
             (SELECT COALESCE(SUM(amount_pence), 0) FROM cash_entries WHERE kind IN ('out','banked')) AS out,
-            (SELECT COALESCE(SUM(amount_pence), 0) FROM expenses WHERE paid_cash = 1) AS exp`);
+            (SELECT COALESCE(SUM(amount_pence), 0) FROM expenses WHERE paid_cash = 1)
+              + (SELECT COALESCE(SUM(amount_pence), 0) FROM supplier_payments WHERE method = 'cash') AS exp`);
   return (r?.inn ?? 0) - (r?.out ?? 0) - (r?.exp ?? 0);
 }
 
 async function vault(ctx: Ctx) {
   const { env } = ctx;
-  const [entries, expenses, balance] = await Promise.all([
+  const [entries, expenses, balance, supplierPaid] = await Promise.all([
     all<CashRow>(env, `${CASH_SELECT} ORDER BY e.day DESC, e.created_at DESC LIMIT 300`),
     all<{ id: string; day: string; description: string; amount_pence: number; created_at: string }>(env,
       `SELECT e.id, e.day, e.description, e.amount_pence, e.category, e.job_id, e.document_id, e.notes, e.paid_cash, e.created_at, d.number AS doc_number, d.bill_name AS doc_bill_name, d.vehicle_reg AS reg
          FROM expenses e LEFT JOIN documents d ON d.id = e.document_id WHERE e.paid_cash = 1 ORDER BY e.day DESC, e.created_at DESC LIMIT 300`),
     vaultBalance(env),
+    all<{ id: string; day: string; supplier: string; amount_pence: number; notes: string | null; created_at: string }>(env,
+      "SELECT id, day, supplier, amount_pence, notes, created_at FROM supplier_payments WHERE method = 'cash' ORDER BY day DESC LIMIT 300"),
   ]);
   const moves = [
+    ...supplierPaid.map(p => ({ ...p, description: `${p.supplier}${p.notes ? ` · ${p.notes}` : ""}`, kind: "supplier", source: "supplier", signed: -p.amount_pence })),
     ...entries.map(e => ({ ...e, source: "cash", signed: CASH_IN.includes(e.kind) ? e.amount_pence : -e.amount_pence })),
     ...expenses.map(e => ({ ...e, kind: "expense", source: "expense", signed: -e.amount_pence })),
   ].sort((a, b) => b.day.localeCompare(a.day) || b.created_at.localeCompare(a.created_at)).slice(0, 300);

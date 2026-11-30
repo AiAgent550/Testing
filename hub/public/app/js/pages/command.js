@@ -76,6 +76,8 @@ export async function render(view, { navigate }) {
         card("cc-span-4", t("Expenses"), h("button.btn.small", { type: "button", onclick: () => expenseSheet(null) }, icon("plus"), t("Add expense")), expensesPanel(d.expenses, d.expenses_total)),
         card("cc-span-4", t("Running costs and subscriptions"), h("button.btn.small", { type: "button", onclick: () => costSheet(null) }, icon("plus"), t("Add")), costsPanel(d.costs))),
       h("section.cc-row",
+        card("cc-span-12", t("Parts account"), h("button.btn.small", { type: "button", onclick: () => paymentSheet(null) }, icon("plus"), t("Record payment")), partsAccountPanel(d.parts_account))),
+      h("section.cc-row",
         card("cc-span-12", t("Latest jobs"), h("a.btn.small.ghost", { href: "#/jobs" }, t("All jobs")), latestJobsPanel(d.latest_jobs || []))),
     );
     clearInterval(tick);
@@ -413,9 +415,70 @@ export async function render(view, { navigate }) {
     });
   }
 
+  // ---------- parts account (what we buy from suppliers and owe them) ----------
+  function partsAccountPanel(a) {
+    if (!a) return null;
+    const max = Math.max(1, ...a.weeks.map(w => w.cost));
+    const weekLabel = w => new Date(`${w}T12:00:00Z`).toLocaleDateString(undefined, { day: "numeric", month: "short" });
+    const bars = h("div.cc-pw-bars", a.weeks.map((w, i) => h("span", {
+      onpointermove: e => showTip(e, [h("strong", t("Week of {day}", { day: weekLabel(w.week) })), h("span", money(w.cost)), h("span.muted", t("{n} supplier invoices", { n: w.invoices }))]), onpointerleave: hideTip },
+      h("i", { style: `height:${Math.max(w.cost ? 4 : 1, (w.cost / max) * 100)}%;${i === 7 ? "" : "opacity:.55"}` }), h("b", weekLabel(w.week)))));
+    const rows = [
+      ...a.invoices.map(x => ({ day: x.day, text: [x.supplier_ref, x.reg, x.job_ref || (x.status === "rejected" ? t("not on a job") : null)].filter(Boolean).join(" · "), sub: x.supplier, amount: x.total_pence, kind: "inv", x })),
+      ...a.payments.map(x => ({ day: x.day, text: t("Paid {supplier}", { supplier: x.supplier }), sub: [{ bank: t("Bank"), card: t("Card"), cash: t("Cash") }[x.method], x.notes].filter(Boolean).join(" · "), amount: -x.amount_pence, kind: "pay", x })),
+    ].sort((p, q) => q.day.localeCompare(p.day)).slice(0, 12);
+    return h("div.cc-pa",
+      h("div.cc-pa-col",
+        h("div.cc-pa-hero", h("span.cc-kpi-label", t("Parts this week")), h("strong", money(a.this_week)),
+          h("span.cc-sub", t("{n} invoices · last week {last}", { n: a.this_week_invoices, last: money(a.last_week) }))),
+        bars),
+      h("div.cc-pa-col",
+        h("div.cc-pa-hero", h("span.cc-kpi-label", t("Still to pay suppliers")), h("strong", { class: a.owed > 0 ? "cc-warn" : "cc-good" }, money(a.owed))),
+        a.suppliers.length ? h("div.stack", { style: "gap:8px" }, a.suppliers.map(sp => h("div.cc-pa-sup",
+          h("div", h("strong", sp.supplier), h("span.cc-sub", t("{invoiced} bought · {paid} paid", { invoiced: money(sp.invoiced), paid: money(sp.paid) }) + (sp.last_paid ? ` · ${t("last paid {day}", { day: fmtDay(sp.last_paid) })}` : ""))),
+          h("div", { style: "display:grid;justify-items:end;gap:4px" }, h("strong", { class: sp.owed > 0 ? "cc-warn" : "cc-good" }, money(sp.owed)),
+            h("button.btn.small.ghost", { type: "button", onclick: () => paymentSheet(null, sp.supplier) }, t("Pay off")))))) : h("p.cc-empty", { style: "margin:0" }, t("Supplier invoices emailed to parts@ show up here."))),
+      h("div.cc-pa-col",
+        h("span.cc-sub", t("Latest invoices and payments")),
+        rows.length ? h("table.cc-bd-table", h("tbody", rows.map(r => h("tr", { style: "cursor:pointer", onclick: () => (r.kind === "pay" ? paymentSheet(r.x) : navigate(`#/parts/${r.x.id}`)) },
+          h("td", h("span", r.text), h("span.cc-sub", `${fmtDay(r.day)} · ${r.sub}`)),
+          h("td.num", { class: r.kind === "pay" ? "cc-good" : "" }, r.kind === "pay" ? `−${money(-r.amount)}` : money(r.amount)))))) : h("p.cc-empty", { style: "margin:0" }, t("Nothing yet."))));
+  }
+
+  function paymentSheet(p, supplierName) {
+    const suppliers = (data?.parts_account?.suppliers || []).map(x => x.supplier);
+    const owedFor = name => (data?.parts_account?.suppliers || []).find(x => x.supplier === name)?.owed || 0;
+    const supplier = h("input.input", { name: "supplier", maxlength: 80, value: p?.supplier || supplierName || suppliers[0] || "Network Auto", list: "cc-suppliers" });
+    const list = h("datalist", { id: "cc-suppliers" }, suppliers.map(x => h("option", { value: x })));
+    const amount = h("input.input", { name: "amount_pence", inputmode: "decimal", value: p ? (p.amount_pence / 100).toFixed(2) : "", placeholder: "0.00" });
+    const quick = h("div", { style: "display:flex;gap:8px;flex-wrap:wrap" }, [350, 500, 700].map(v => h("button.btn.small.ghost", { type: "button", onclick: () => { amount.value = v.toFixed(2); } }, `£${v}`)),
+      h("button.btn.small.ghost", { type: "button", onclick: () => { const o = owedFor(supplier.value.trim()); if (o > 0) amount.value = (o / 100).toFixed(2); } }, t("All owed")));
+    const day = h("input.input", { name: "day", type: "date", value: p?.day || new Date().toISOString().slice(0, 10) });
+    const method = h("select.input", { name: "method" }, [["bank", t("Bank")], ["card", t("Card")], ["cash", t("Cash (from the vault)")]].map(([v, l]) => h("option", { value: v, selected: (p?.method || "bank") === v }, l)));
+    const notes = h("input.input", { name: "notes", maxlength: 200, value: p?.notes || "", placeholder: t("e.g. Statement November") });
+    const form = h("form.form", { id: "pay-form", novalidate: true }, field(t("Supplier"), supplier), list,
+      h("div.form-row", field(t("Amount £"), amount), field(t("Date"), day)), quick,
+      h("div.form-row", field(t("Paid by"), method), field(t("Notes (optional)"), notes)));
+    const save = h("button.btn.primary", { type: "submit", form: "pay-form" }, t("Save"));
+    const del = p ? h("button.btn.danger", { type: "button", onclick: async () => {
+      if (!confirm(t("Delete this payment?"))) return;
+      try { await api(`/api/supplier-payments/${p.id}`, { method: "DELETE" }); close(); load(); } catch (err) { toast(err.message, "bad"); }
+    } }, t("Delete")) : null;
+    const close = sheet(p ? t("Payment to {supplier}", { supplier: p.supplier }) : t("Record payment"), form, [del, save].filter(Boolean));
+    form.addEventListener("submit", async ev => {
+      ev.preventDefault();
+      const pence = Math.round(Number(amount.value.replace(/[£\s,]/g, "")) * 100);
+      if (!supplier.value.trim()) return showFieldErrors(form, { fields: { supplier: t("Required.") } });
+      if (!Number.isFinite(pence) || pence <= 0) return showFieldErrors(form, { fields: { amount_pence: t("Check this amount.") } });
+      const bodyData = { supplier: supplier.value.trim(), amount_pence: pence, day: day.value, method: method.value, notes: notes.value.trim() || null };
+      try { await api(p ? `/api/supplier-payments/${p.id}` : "/api/supplier-payments", { method: p ? "PATCH" : "POST", body: bodyData }); close(); toast(t("Saved.")); load(); }
+      catch (err) { showFieldErrors(form, err); toast(err.message, "bad"); }
+    });
+  }
+
   // ---------- cash ----------
   const CASH_KINDS = [["job", t("Cash job")], ["in", t("Put in")], ["out", t("Take out")], ["banked", t("Paid into bank")]];
-  const CASH_LABEL = { job: t("Cash job"), invoice: t("Invoice paid in cash"), in: t("Put in"), out: t("Taken out"), banked: t("Paid into bank"), expense: t("Expense") };
+  const CASH_LABEL = { job: t("Cash job"), invoice: t("Invoice paid in cash"), in: t("Put in"), out: t("Taken out"), banked: t("Paid into bank"), expense: t("Expense"), supplier: t("Paid supplier") };
   const signed = n => `${n >= 0 ? "+" : "−"}${money(Math.abs(n))}`;
 
   function vaultPanel(balance) {
@@ -436,7 +499,7 @@ export async function render(view, { navigate }) {
         h("div", h("span.cc-kpi-label", t("Cash in hand")), h("strong.cc-bd-big", { class: v.balance < 0 ? "cc-bad" : "" }, money(v.balance))),
         h("div", h("span.cc-kpi-label", t("In this month")), h("strong.cc-bd-mid", money(v.month.in))),
         h("div", h("span.cc-kpi-label", t("Out this month")), h("strong.cc-bd-mid", money(v.month.out)))),
-      v.moves.length ? h("table.cc-bd-table", h("tbody", v.moves.map(m => h("tr", { style: "cursor:pointer", onclick: () => { close(); m.source === "expense" ? expenseSheet({ ...m, job_reg: m.reg }) : cashSheet(m); } },
+      v.moves.length ? h("table.cc-bd-table", h("tbody", v.moves.map(m => h("tr", { style: "cursor:pointer", onclick: () => { close(); m.source === "expense" ? expenseSheet({ ...m, job_reg: m.reg }) : m.source === "supplier" ? paymentSheet({ ...m, method: "cash" }) : cashSheet(m); } },
         h("td", h("strong", m.description), h("span.cc-sub", [fmtDay(m.day), CASH_LABEL[m.kind] || m.kind, m.reg].filter(Boolean).join(" · "))),
         h("td.num", { class: m.signed >= 0 ? "cc-good" : "cc-bad" }, signed(m.signed))))))
         : h("p.cc-empty", t("No cash yet. Add a cash job or put cash in to start.")));

@@ -76,4 +76,17 @@ const undo = await call(`/api/cash/${v.data.moves.find(m => m.kind === "invoice"
 const doc3 = await call(`/api/documents/${inv2.data.document.id}`);
 check("undoing the cash payment re-opens the invoice", undo.data.balance === 14500 && doc3.data.document.status === "sent" && doc3.data.document.paid_pence === 0, { b: undo.data, s: doc3.data.document.status });
 
+// ---- parts account ----
+const pa0 = (await call("/api/reports/command?range=all")).data.parts_account;
+check("parts account in the command centre", pa0 && pa0.weeks.length === 8 && typeof pa0.owed === "number", pa0);
+const pay = await call("/api/supplier-payments", { method: "POST", body: { supplier: "Network Auto", day: today, amount_pence: 35000, method: "bank" } });
+check("payment to supplier recorded", pay.status === 201, pay.data);
+const payCash = await call("/api/supplier-payments", { method: "POST", body: { supplier: "Network Auto", day: today, amount_pence: 1000, method: "cash" } });
+const pa1 = (await call("/api/reports/command?range=all")).data.parts_account;
+const na = pa1.suppliers.find(x => x.supplier === "Network Auto");
+check("payments reduce what's owed", na && na.paid === 36000 && pa1.owed === pa0.owed - 36000, pa1.suppliers);
+const vault2 = await call("/api/cash");
+check("cash payment comes out of the vault", vault2.data.moves.some(m => m.kind === "supplier" && m.signed === -1000), vault2.data.moves.slice(0, 3));
+const delPay = await call(`/api/supplier-payments/${payCash.data.payment.id}`, { method: "DELETE" });
+check("payment deleted", delPay.status === 200);
 done();
