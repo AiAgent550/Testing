@@ -11,6 +11,7 @@ import { HttpError, badRequest, conflict, forbidden, json, notFound } from "../.
 import { bool, int, isoDate, nullable, oneOf, optional, parse, reg, str, vin } from "../../lib/validate";
 import { FLAG_NOTES, cleanFlags, noteDay, parseFlags } from "./schedule";
 import { setBookingStatus } from "../bookings/service";
+import { rematchWaiting } from "../parts";
 import { changeRegistration, ensureVehicle, publicVehicle, retitleForReg, updateVehicle } from "../vehicles/service";
 import { latestSuggestion } from "../ai/service";
 import { notify } from "../notifications";
@@ -206,6 +207,7 @@ async function createJob(ctx: Ctx) {
   await audit(env, user.id, "job.create", "job", jobId, { ref, vehicle_id: vehicleId, customer_id: input.customer_id ?? null });
   await notify(env, { kind: "job_new", actorId: user.id, link: `#/jobs/${jobId}`, tag: `job-${jobId}`, params: { ref, title, actor: user.name } }, ctx.exec);
   jobAlert(ctx, jobId, "new");
+  if (vehicleId) await soft("parts.rematchWaiting", () => rematchWaiting(env));
   return json({ job: await getJob(env, jobId) }, 201);
 }
 

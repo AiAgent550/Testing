@@ -37,6 +37,23 @@ async function matchJob(env: Env, regRaw: string | null): Promise<{ reg: string 
 }
 
 /**
+ * Supplier invoices that arrived before their job existed (or before the job had the reg) wait as "unmatched".
+ * This matches them again by reg; run when a job is created or opened and when the parts inbox is listed.
+ */
+export async function rematchWaiting(env: Env): Promise<number> {
+  const waiting = await all<{ id: string; reg_raw: string | null; reg: string | null }>(env,
+    "SELECT id, reg_raw, reg FROM supplier_invoices WHERE status = 'unmatched' AND job_id IS NULL ORDER BY created_at LIMIT 200");
+  let n = 0;
+  for (const w of waiting) {
+    const { reg, jobId } = await matchJob(env, w.reg_raw ?? w.reg);
+    if (!jobId) continue;
+    await run(env, "UPDATE supplier_invoices SET job_id = ?, reg = ?, status = 'pending' WHERE id = ? AND status = 'unmatched' AND job_id IS NULL", jobId, reg, w.id);
+    n++;
+  }
+  return n;
+}
+
+/**
  * Reads one PDF and files it. Used by the parts@ email handler and the upload button.
  * A PDF the supplier sends twice (same supplier invoice number, or same email) is only filed once.
  */
@@ -109,6 +126,7 @@ const present = (r: SupplierInvoiceRow) => {
 };
 
 async function list(ctx: Ctx) {
+  await rematchWaiting(ctx.env);
   const status = ctx.url.searchParams.get("status") || "open";
   const where = status === "open" ? "s.status IN ('pending','unmatched','failed')" : status === "all" ? "1=1" : "s.status = ?";
   const rows = await all<SupplierInvoiceRow & { job_ref: string | null; job_title: string | null }>(ctx.env,
@@ -207,6 +225,7 @@ export async function jobParts(env: Env, jobId: string): Promise<(JobPartRow & {
 }
 
 async function listJobParts(ctx: Ctx) {
+  await rematchWaiting(ctx.env);
   const parts = await jobParts(ctx.env, ctx.params.id);
   const cost = parts.reduce((n, p) => n + p.cost_pence * p.qty, 0), price = parts.reduce((n, p) => n + Math.round(p.price_pence * p.qty), 0);
   // Supplier invoices for this job: waiting ones (to check against the PDF and add) and ones already added.
