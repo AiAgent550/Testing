@@ -1080,6 +1080,7 @@ export const PL = {
   "In expenses": "W wydatkach",
   "No job for this reg yet": "Brak zlecenia dla tej rejestracji",
   "Others": "Inne",
+  "Check and approve": "Sprawdź i zatwierdź",
   "No reg": "Bez rejestracji",
   "No reg on these invoices, so they're not for a car. Workshop supplies like brake cleaner or WD40 go to expenses.": "Na tych fakturach nie ma rejestracji, więc nie są do auta. Materiały warsztatowe, jak zmywacz do hamulców czy WD40, idą do wydatków.",
   "Add to expenses": "Dodaj do wydatków",

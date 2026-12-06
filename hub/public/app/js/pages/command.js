@@ -430,7 +430,7 @@ export async function render(view, { navigate }) {
         h("div.cc-st-head",
           g.reg ? plate(g.reg) : h("strong", t("No reg (workshop supplies)")),
           h("span.cc-sub", [g.car, g.job_ref ? `${g.job_ref} · ${jobTitle(g.job_title)}` : g.reg ? t("no job yet") : null].filter(Boolean).join(" · "))),
-        g.invoices.map(x => h("button.cc-st-line", { type: "button", onclick: () => navigate(`#/parts/${x.id}`) },
+        g.invoices.map(x => h("button.cc-st-line", { type: "button", onclick: () => supplierInvoiceModal(x.id) },
           h("span", x.supplier_ref || t("Invoice"), h("span.cc-sub", ` ${fmtDay(x.day)}${x.expense_id ? ` · ${t("in expenses")}` : ""}`)), h("span", pounds2(x.total_pence)))),
         h("div.cc-st-total", h("span", t("Total")), h("strong", pounds2(g.total)))))
         : h("p.cc-empty", { style: "margin:0" }, t("Supplier invoices emailed to parts@ show up here.")),
@@ -454,6 +454,41 @@ export async function render(view, { navigate }) {
           h("div", { style: "display:grid;justify-items:end;gap:4px" }, h("strong", { class: sp.owed > 0 ? "cc-warn" : "cc-good" }, money(sp.owed)),
             h("button.btn.small.ghost", { type: "button", onclick: () => paymentSheet(null, sp.supplier) }, t("Pay off")))))) : null),
       h("div.cc-pa-col.wide", statement));
+  }
+
+  /** One supplier invoice in a window over the panel: what's on it, what it cost, where it went. */
+  async function supplierInvoiceModal(id) {
+    let r;
+    try { r = await api(`/api/parts/${id}`); } catch (err) { return toast(err.message, "bad"); }
+    const inv = r.invoice, job = r.job, pounds2 = p => fmtMoney(p ?? 0);
+    const where = r.expense ? t("In expenses: {what}, {amount}.", { what: r.expense.description, amount: pounds2(r.expense.amount_pence) })
+      : job ? `${job.ref} · ${jobTitle(job.title)}${job.customer_name ? ` · ${job.customer_name}` : ""}`
+      : inv.reg ? t("No job for this reg yet") : t("No reg on the invoice");
+    const STATUS_TXT = { pending: t("To approve"), unmatched: t("Pick the job"), approved: t("Approved"), rejected: t("Not on a job"), failed: t("Couldn't read") };
+    const content = h("div.stack", { style: "gap:14px" },
+      h("div.cc-jm-head", inv.reg ? plate(inv.reg) : null, chip(inv.status === "approved" ? "sent" : inv.status === "rejected" ? "skipped" : "partial", r.expense ? t("In expenses") : STATUS_TXT[inv.status] || inv.status),
+        h("span.cc-sub", [inv.doc_date ? fmtDay(inv.doc_date) : null, inv.vehicle_desc].filter(Boolean).join(" · "))),
+      h("div.cc-bd-sum", h("div.cc-bd-row", h("span", t("Job / invoice")), h("span", { style: "font-family:inherit;white-space:normal" }, where))),
+      inv.lines.length ? h("table.cc-bd-table",
+        h("thead", h("tr", h("th", ""), h("th.num", t("Qty")), h("th.num", t("Our cost (incl. VAT)")))),
+        h("tbody", inv.lines.map(l => h("tr", { style: l.backordered ? "opacity:.5" : "" },
+          h("td", l.customer_description || l.description, l.part_number ? h("span.cc-sub", `${l.part_number} · ${l.description}`) : null, l.backordered ? h("span.cc-sub", t("Back-ordered, not charged yet")) : null),
+          h("td.num", `${l.qty}`), h("td.num", pounds2(l.cost_total_pence))))),
+        h("tfoot", h("tr", h("td", h("strong", t("Total"))), h("td", ""), h("td.num", h("strong", pounds2(inv.total_pence))))))
+        : h("p.cc-sub", { style: "margin:0" }, t("Invoice total (incl. VAT): {total}", { total: pounds2(inv.total_pence) })),
+      inv.error ? h("p.hint", { style: "margin:0" }, inv.error) : null);
+    const canExpense = !r.expense && inv.status !== "approved" && !inv.reg && !job;
+    const close = sheet(`${inv.supplier || t("Supplier invoice")} · ${inv.supplier_ref || ""}`, content, [
+      inv.pdf_url ? h("a.btn", { href: inv.pdf_url, target: "_blank", rel: "noopener" }, icon("invoice"), t("Open PDF")) : null,
+      canExpense ? h("button.btn", { type: "button", onclick: async e => {
+        e.currentTarget.disabled = true;
+        try { const x = await api(`/api/parts/${id}/expense`, { method: "POST", body: {} }); toast(t("Added to expenses: {amount}.", { amount: pounds2(x.amount_pence) })); close(); load(); }
+        catch (err) { toast(err.message, "bad"); e.currentTarget.disabled = false; }
+      } }, t("Add to expenses")) : null,
+      job ? h("button.btn", { type: "button", onclick: () => { close(); jobModal(job.id); } }, t("Open job")) : null,
+      inv.status === "pending" || inv.status === "unmatched" ? h("button.btn.primary", { type: "button", onclick: () => { close(); navigate(`#/parts/${id}`); } }, t("Check and approve")) : null,
+    ].filter(Boolean));
+    [...document.querySelectorAll(".sheet")].pop()?.classList.add("sheet-wide");
   }
 
   function paymentSheet(p, supplierName) {
