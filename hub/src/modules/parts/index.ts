@@ -8,7 +8,7 @@ import type { Env } from "../../lib/env";
 import { audit } from "../../lib/audit";
 import { all, first, newId, now, run } from "../../lib/db";
 import { HttpError, badRequest, conflict, json, notFound } from "../../lib/http";
-import { parse, str } from "../../lib/validate";
+import { oneOf, optional, parse, str } from "../../lib/validate";
 import { toB64 } from "../../lib/crypto";
 import { notify } from "../notifications";
 import { costLines, extractInvoice, regCandidates, totalsAgree, unitPrice, type CostLine } from "./extract";
@@ -130,7 +130,8 @@ async function list(ctx: Ctx) {
   const status = ctx.url.searchParams.get("status") || "open";
   const where = status === "open" ? "s.status IN ('pending','unmatched','failed')" : status === "all" ? "1=1" : "s.status = ?";
   const rows = await all<SupplierInvoiceRow & { job_ref: string | null; job_title: string | null }>(ctx.env,
-    `SELECT s.*, j.ref AS job_ref, j.title AS job_title FROM supplier_invoices s LEFT JOIN jobs j ON j.id = s.job_id
+    `SELECT s.*, j.ref AS job_ref, j.title AS job_title, (SELECT e.id FROM expenses e WHERE e.supplier_invoice_id = s.id LIMIT 1) AS expense_id
+      FROM supplier_invoices s LEFT JOIN jobs j ON j.id = s.job_id
       WHERE ${where} ORDER BY s.created_at DESC LIMIT 200`, ...(status === "open" || status === "all" ? [] : [status]));
   const counts = await first<{ open: number }>(ctx.env, "SELECT COUNT(*) AS open FROM supplier_invoices WHERE status IN ('pending','unmatched','failed')");
   return json({ invoices: rows.map(present), open: counts?.open ?? 0 });
@@ -147,7 +148,8 @@ async function detail(ctx: Ctx) {
   const job = r.job_id ? await first(ctx.env,
     `SELECT j.id, j.ref, j.title, j.status, v.reg, v.make, v.model, c.name AS customer_name
        FROM jobs j LEFT JOIN vehicles v ON v.id = j.vehicle_id LEFT JOIN customers c ON c.id = j.customer_id WHERE j.id = ?`, r.job_id) : null;
-  return json({ invoice: present(r), job });
+  const expense = await first(ctx.env, "SELECT id, description, category, amount_pence, day FROM expenses WHERE supplier_invoice_id = ?", r.id);
+  return json({ invoice: present(r), job, expense });
 }
 
 async function pdf(ctx: Ctx) {
@@ -215,6 +217,29 @@ async function reject(ctx: Ctx) {
   return json({ ok: true });
 }
 
+// ---------- workshop supplies: a supplier invoice that isn't for a car becomes an expense ----------
+const EXPENSE_CATS = ["parts", "consumables", "tools", "fuel", "vehicle", "software", "marketing", "premises", "other"] as const;
+async function toExpense(ctx: Ctx) {
+  const user = userOf(ctx);
+  const r = await mustGet(ctx);
+  if (r.status === "approved") throw conflict("This invoice is already approved. Remove its parts from the job instead.");
+  const done = await first<{ id: string }>(ctx.env, "SELECT id FROM expenses WHERE supplier_invoice_id = ?", r.id);
+  if (done) throw conflict("This invoice is already in expenses.");
+  const c = parse(await ctx.body(), { category: optional(oneOf(EXPENSE_CATS)), description: optional(str({ min: 1, max: 120 })) });
+  const lines = JSON.parse(r.lines_json || "[]") as CostLine[];
+  const what = lines.filter(l => !l.backordered && l.cost_total_pence !== 0).map(l => l.customer_description || l.description).filter(Boolean);
+  const description = (c.description || what.join(", ") || `${r.supplier ?? "Supplier"} ${r.supplier_ref ?? ""}`).slice(0, 120);
+  const amount = r.total_pence ?? lines.reduce((n, l) => n + l.cost_total_pence, 0);
+  if (amount <= 0) throw conflict("A credit note can't be an expense.");
+  const id = newId("exp"), t = now();
+  await run(ctx.env, `INSERT INTO expenses (id, day, description, category, amount_pence, notes, supplier_invoice_id, created_by, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, id, r.doc_date ?? t.slice(0, 10), description, c.category ?? "consumables", amount,
+    [r.supplier, r.supplier_ref].filter(Boolean).join(" ") || null, r.id, user.id, t, t);
+  await run(ctx.env, "UPDATE supplier_invoices SET status = 'rejected', decided_by = ?, decided_at = ? WHERE id = ?", user.id, t, r.id);
+  await audit(ctx.env, user.id, "parts.to_expense", "supplier_invoice", r.id, { expense_id: id, amount_pence: amount });
+  return json({ expense_id: id, amount_pence: amount, description }, 201);
+}
+
 // ---------- a job's parts ----------
 interface JobPartRow { id: string; job_id: string; supplier_invoice_id: string | null; description: string; qty: number; cost_pence: number; markup_pct: number; price_pence: number; created_at: string }
 
@@ -272,6 +297,7 @@ const parts: Module = {
     r.get("/api/parts/:id/pdf", pdf);
     r.post("/api/parts/:id/approve", approve);
     r.post("/api/parts/:id/reject", reject);
+    r.post("/api/parts/:id/expense", toExpense);
     r.get("/api/jobs/:id/parts", listJobParts);
     r.post("/api/jobs/:id/parts", addJobPart);
     r.delete("/api/jobs/:id/parts/:partId", deleteJobPart);

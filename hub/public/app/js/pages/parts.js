@@ -42,18 +42,37 @@ export async function render(view, { params, navigate, refreshCounts }) {
     try {
       const { invoices } = await api(`/api/parts?status=${filter}`);
       if (!invoices.length) return box.replaceChildren(empty(filter === "open" ? t("Nothing waiting. New supplier invoices will appear here.") : t("No invoices here."), "box"));
-      box.replaceChildren(h("div.list", invoices.map(r => h("a.row", { href: `#/parts/${encodeURIComponent(r.id)}` },
+      const row = r => h("a.row", { href: `#/parts/${encodeURIComponent(r.id)}` },
         h("span.title", { style: "display:flex;gap:10px;align-items:center;flex-wrap:wrap" }, r.reg ? plate(r.reg) : null, [r.supplier, r.supplier_ref].filter(Boolean).join(" · ") || r.filename || t("Supplier invoice")),
-        statusChip(r.status),
+        r.expense_id ? chip("sent", t("In expenses")) : !r.reg && !r.job_id && r.status === "unmatched" ? chip("partial", t("No reg")) : statusChip(r.status),
         h("span.sub", [fmtDay(r.doc_date || r.created_at.slice(0, 10)), r.total_pence != null ? fmtMoney(r.total_pence) : null,
-          r.job_ref ? `${r.job_ref} · ${jobTitle(r.job_title)}` : r.status === "failed" ? r.error : t("No job matched")].filter(Boolean).join(" · "))))));
+          r.job_ref ? `${r.job_ref} · ${jobTitle(r.job_title)}` : r.status === "failed" ? r.error : r.reg ? t("No job for this reg yet") : whatsOn(r)].filter(Boolean).join(" · ")));
+      // Invoices with no reg on them (brake cleaner, WD40...) aren't for a car: they go under "Others", one tap to expenses.
+      const isOther = r => !r.reg && !r.job_id && r.status !== "failed";
+      const cars = invoices.filter(r => !isOther(r)), others = invoices.filter(isOther);
+      box.replaceChildren(
+        cars.length ? h("div.list", cars.map(row)) : null,
+        others.length ? h("div.stack", { style: "gap:10px;margin-top:18px" },
+          h("h2.h2", t("Others")),
+          h("p.muted.small", { style: "margin:0" }, t("No reg on these invoices, so they're not for a car. Workshop supplies like brake cleaner or WD40 go to expenses.")),
+          h("div.list", others.map(r => h("div", { style: "display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:center" }, row(r),
+            r.expense_id || r.status === "approved" ? null : h("button.btn.small", { type: "button", onclick: e => addToExpenses(r, e.currentTarget) }, t("Add to expenses")))))) : null);
     } catch (err) { box.replaceChildren(empty(err.message, "box")); }
+  }
+  async function addToExpenses(r, btn) {
+    btn.disabled = true;
+    try { const x = await api(`/api/parts/${encodeURIComponent(r.id)}/expense`, { method: "POST", body: {} }); toast(t("Added to expenses: {amount}.", { amount: fmtMoney(x.amount_pence) })); refreshCounts?.(); load(); }
+    catch (err) { toast(err.message, "bad"); btn.disabled = false; }
+  }
+  function whatsOn(r) {
+    const names = (r.lines || []).map(l => l.customer_description || l.description).filter(Boolean);
+    return names.length ? names.slice(0, 3).join(", ") + (names.length > 3 ? "…" : "") : t("No reg on the invoice");
   }
   load();
 }
 
 async function renderOne(view, id, { navigate, refreshCounts }) {
-  const [{ invoice: inv, job }, { jobs }] = await Promise.all([
+  const [{ invoice: inv, job, expense }, { jobs }] = await Promise.all([
     api(`/api/parts/${encodeURIComponent(id)}`),
     api("/api/jobs").catch(() => ({ jobs: [] })),
   ]);
@@ -106,6 +125,21 @@ async function renderOne(view, id, { navigate, refreshCounts }) {
       navigate(`#/jobs/${jobSel.value}`);
     } catch (err) { toast(err.message, "bad"); approve.disabled = false; }
   } }, icon("plus"), t("Approve and add to job"));
+  const EXP = [["consumables", t("Consumables")], ["tools", t("Tools")], ["parts", t("Parts")], ["vehicle", t("Vehicle")], ["other", t("Other")]];
+  const expCat = h("select.input", { style: "max-width:180px" }, EXP.map(([v, l]) => h("option", { value: v }, l)));
+  const toExpense = h("button.btn", { type: "button", onclick: async () => {
+    toExpense.disabled = true;
+    try {
+      const x = await api(`/api/parts/${encodeURIComponent(id)}/expense`, { method: "POST", body: { category: expCat.value } });
+      toast(t("Added to expenses: {amount}.", { amount: fmtMoney(x.amount_pence) })); refreshCounts?.(); navigate("#/parts");
+    } catch (err) { toast(err.message, "bad"); toExpense.disabled = false; }
+  } }, t("Add to expenses"));
+  const expenseCard = expense
+    ? h("section.card.stack", h("h2.h2", t("Expenses")), h("p", { style: "margin:0" }, t("In expenses: {what}, {amount}.", { what: expense.description, amount: fmtMoney(expense.amount_pence) })))
+    : inv.status === "approved" ? null
+    : h("section.card.stack", h("h2.h2", t("Not for a car?")),
+        h("p.muted.small", { style: "margin:0" }, t("Workshop supplies (brake cleaner, WD40, gloves...) go to expenses instead of a job. It still counts in the parts account.")),
+        h("div", { style: "display:flex;gap:8px;flex-wrap:wrap;align-items:center" }, expCat, toExpense));
   const reject = h("button.btn.ghost", { type: "button", disabled: decided, onclick: async () => {
     if (!confirm(t("Keep this invoice off all jobs (e.g. a cash sale or our own use)? It still counts in the parts account."))) return;
     try { await api(`/api/parts/${encodeURIComponent(id)}/reject`, { method: "POST" }); toast(t("Kept off jobs.")); refreshCounts?.(); navigate("#/parts"); }
@@ -132,6 +166,7 @@ async function renderOne(view, id, { navigate, refreshCounts }) {
       h("div.stack",
         h("section.card.stack", h("h2.h2", t("Totals")), totals,
           decided ? h("p.muted.small", { style: "margin:0" }, inv.status === "approved" ? t("Approved {when}.", { when: fmtDay(inv.decided_at.slice(0, 10)) }) : t("Rejected."))
-            : h("div", { style: "display:flex;gap:8px;flex-wrap:wrap" }, approve, reject)))),
+            : h("div", { style: "display:flex;gap:8px;flex-wrap:wrap" }, approve, reject)),
+        expenseCard)),
   );
 }

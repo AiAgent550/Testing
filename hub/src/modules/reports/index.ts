@@ -272,9 +272,11 @@ async function partsAccount(env: Ctx["env"], today: string) {
     all<{ supplier: string; invoiced: number; n: number }>(env, `SELECT COALESCE(supplier, 'Supplier') AS supplier, SUM(total_pence) AS invoiced, COUNT(*) AS n FROM supplier_invoices WHERE status != 'failed' AND total_pence IS NOT NULL GROUP BY 1`),
     all<{ supplier: string; paid: number; last_day: string }>(env, "SELECT supplier, SUM(amount_pence) AS paid, MAX(day) AS last_day FROM supplier_payments GROUP BY supplier"),
     all<{ day: string; total: number }>(env, `SELECT ${DAY} AS day, total_pence AS total FROM supplier_invoices WHERE status != 'failed' AND total_pence IS NOT NULL AND ${DAY} >= ?`, from),
-    all(env, `SELECT s.id, s.supplier, s.supplier_ref, ${DAY.replace(/doc_date|created_at/g, m => `s.${m}`)} AS day, s.total_pence, s.status, s.reg, s.is_credit, j.ref AS job_ref
-               FROM supplier_invoices s LEFT JOIN jobs j ON j.id = s.job_id WHERE s.status != 'failed' AND s.total_pence IS NOT NULL ORDER BY day DESC, s.created_at DESC LIMIT 40`),
-    all(env, "SELECT id, supplier, day, amount_pence, method, notes FROM supplier_payments ORDER BY day DESC, created_at DESC LIMIT 40"),
+    all(env, `SELECT s.id, s.supplier, s.supplier_ref, COALESCE(s.doc_date, substr(s.created_at, 1, 10)) AS day, s.total_pence, s.status, s.reg, s.reg_raw, s.is_credit,
+                 j.ref AS job_ref, j.title AS job_title, v.make, v.model, (SELECT e.id FROM expenses e WHERE e.supplier_invoice_id = s.id LIMIT 1) AS expense_id
+               FROM supplier_invoices s LEFT JOIN jobs j ON j.id = s.job_id LEFT JOIN vehicles v ON v.id = j.vehicle_id
+               WHERE s.status != 'failed' AND s.total_pence IS NOT NULL ORDER BY day DESC, s.created_at DESC LIMIT 1000`),
+    all(env, "SELECT id, supplier, day, amount_pence, method, notes FROM supplier_payments ORDER BY day DESC, created_at DESC LIMIT 500"),
   ]);
   const weeks = Array.from({ length: 8 }, (_, i) => { const d = new Date(`${from}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + i * 7); return { week: d.toISOString().slice(0, 10), cost: 0, invoices: 0 }; });
   for (const r of weekly) { const w = [...weeks].reverse().find(x => r.day >= x.week); if (w) { w.cost += r.total; w.invoices += 1; } }
@@ -283,8 +285,22 @@ async function partsAccount(env: Ctx["env"], today: string) {
     const inv = bySupplier.find(s => s.supplier === name), paid = paidBy.find(p => p.supplier === name);
     return { supplier: name, invoiced: inv?.invoiced ?? 0, invoices: inv?.n ?? 0, paid: paid?.paid ?? 0, owed: (inv?.invoiced ?? 0) - (paid?.paid ?? 0), last_paid: paid?.last_day ?? null };
   }).sort((a, b) => b.owed - a.owed);
+  // Grouped by car (reg), newest first; invoices with no reg (workshop supplies) in their own group at the end.
+  type Inv = { id: string; reg: string | null; day: string; total_pence: number; job_ref: string | null; job_title: string | null; make: string | null; model: string | null };
+  const groups = new Map<string, { reg: string | null; car: string | null; job_ref: string | null; job_title: string | null; total: number; latest: string; invoices: Inv[] }>();
+  for (const x of invoices as Inv[]) {
+    const key = x.reg || "";
+    const g = groups.get(key) ?? { reg: x.reg, car: null, job_ref: null, job_title: null, total: 0, latest: x.day, invoices: [] };
+    g.invoices.push(x); g.total += x.total_pence;
+    if (x.day > g.latest) g.latest = x.day;
+    g.car ||= [x.make, x.model].filter(Boolean).join(" ") || null; g.job_ref ||= x.job_ref; g.job_title ||= x.job_title;
+    groups.set(key, g);
+  }
+  const by_reg = [...groups.values()].sort((a, b) => (a.reg ? 0 : 1) - (b.reg ? 0 : 1) || b.latest.localeCompare(a.latest));
+  const invoicedAll = (invoices as Inv[]).reduce((n, x) => n + x.total_pence, 0);
+  const paidAll = (payments as { amount_pence: number }[]).reduce((n, p) => n + p.amount_pence, 0);
   return { this_week: weeks[7].cost, this_week_invoices: weeks[7].invoices, last_week: weeks[6].cost, weeks, suppliers,
-    owed: suppliers.reduce((n, s) => n + s.owed, 0), invoices, payments };
+    owed: suppliers.reduce((n, s) => n + s.owed, 0), invoiced_total: invoicedAll, paid_total: paidAll, by_reg, invoices: (invoices as Inv[]).slice(0, 40), payments };
 }
 
 // ---------- payments to parts suppliers ----------

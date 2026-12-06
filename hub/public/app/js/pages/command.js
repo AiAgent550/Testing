@@ -423,26 +423,37 @@ export async function render(view, { navigate }) {
     const bars = h("div.cc-pw-bars", a.weeks.map((w, i) => h("span", {
       onpointermove: e => showTip(e, [h("strong", t("Week of {day}", { day: weekLabel(w.week) })), h("span", money(w.cost)), h("span.muted", t("{n} supplier invoices", { n: w.invoices }))]), onpointerleave: hideTip },
       h("i", { style: `height:${Math.max(w.cost ? 4 : 1, (w.cost / max) * 100)}%;${i === 7 ? "" : "opacity:.55"}` }), h("b", weekLabel(w.week)))));
-    const rows = [
-      ...a.invoices.map(x => ({ day: x.day, text: [x.supplier_ref, x.reg, x.job_ref || (x.status === "rejected" ? t("not on a job") : null)].filter(Boolean).join(" · "), sub: x.supplier, amount: x.total_pence, kind: "inv", x })),
-      ...a.payments.map(x => ({ day: x.day, text: t("Paid {supplier}", { supplier: x.supplier }), sub: [{ bank: t("Bank"), card: t("Card"), cash: t("Cash") }[x.method], x.notes].filter(Boolean).join(" · "), amount: -x.amount_pence, kind: "pay", x })),
-    ].sort((p, q) => q.day.localeCompare(p.day)).slice(0, 12);
+    const pounds2 = p => fmtMoney(p ?? 0);
+    // Statement: every invoice grouped by car, a total per car, then all totals, minus payments, = what we owe.
+    const statement = h("div.cc-st",
+      a.by_reg.length ? a.by_reg.map(g => h("div.cc-st-group",
+        h("div.cc-st-head",
+          g.reg ? plate(g.reg) : h("strong", t("No reg (workshop supplies)")),
+          h("span.cc-sub", [g.car, g.job_ref ? `${g.job_ref} · ${jobTitle(g.job_title)}` : g.reg ? t("no job yet") : null].filter(Boolean).join(" · "))),
+        g.invoices.map(x => h("button.cc-st-line", { type: "button", onclick: () => navigate(`#/parts/${x.id}`) },
+          h("span", x.supplier_ref || t("Invoice"), h("span.cc-sub", ` ${fmtDay(x.day)}${x.expense_id ? ` · ${t("in expenses")}` : ""}`)), h("span", pounds2(x.total_pence)))),
+        h("div.cc-st-total", h("span", t("Total")), h("strong", pounds2(g.total)))))
+        : h("p.cc-empty", { style: "margin:0" }, t("Supplier invoices emailed to parts@ show up here.")),
+      a.payments.length ? h("div.cc-st-group",
+        h("div.cc-st-head", h("strong", t("Payments"))),
+        a.payments.map(p => h("button.cc-st-line", { type: "button", onclick: () => paymentSheet(p) },
+          h("span", t("Paid {supplier}", { supplier: p.supplier }), h("span.cc-sub", ` ${fmtDay(p.day)} · ${{ bank: t("Bank"), card: t("Card"), cash: t("Cash") }[p.method]}${p.notes ? ` · ${p.notes}` : ""}`)),
+          h("span.cc-good", `−${pounds2(p.amount_pence)}`)))) : null);
+    const summary = h("div.cc-st-sum",
+      h("div", h("span", t("All invoices")), h("strong", pounds2(a.invoiced_total))),
+      h("div", h("span", t("Paid off")), h("strong.cc-good", `−${pounds2(a.paid_total)}`)),
+      h("div.owed", h("span", t("We owe")), h("strong", { class: a.owed > 0 ? "cc-warn" : "cc-good" }, pounds2(a.owed))));
     return h("div.cc-pa",
       h("div.cc-pa-col",
         h("div.cc-pa-hero", h("span.cc-kpi-label", t("Parts this week")), h("strong", money(a.this_week)),
           h("span.cc-sub", t("{n} invoices · last week {last}", { n: a.this_week_invoices, last: money(a.last_week) }))),
-        bars),
-      h("div.cc-pa-col",
-        h("div.cc-pa-hero", h("span.cc-kpi-label", t("Still to pay suppliers")), h("strong", { class: a.owed > 0 ? "cc-warn" : "cc-good" }, money(a.owed))),
-        a.suppliers.length ? h("div.stack", { style: "gap:8px" }, a.suppliers.map(sp => h("div.cc-pa-sup",
-          h("div", h("strong", sp.supplier), h("span.cc-sub", t("{invoiced} bought · {paid} paid", { invoiced: money(sp.invoiced), paid: money(sp.paid) }) + (sp.last_paid ? ` · ${t("last paid {day}", { day: fmtDay(sp.last_paid) })}` : ""))),
+        bars,
+        summary,
+        a.suppliers.length > 1 ? h("div.stack", { style: "gap:8px" }, a.suppliers.map(sp => h("div.cc-pa-sup",
+          h("div", h("strong", sp.supplier), h("span.cc-sub", t("{invoiced} bought · {paid} paid", { invoiced: money(sp.invoiced), paid: money(sp.paid) }))),
           h("div", { style: "display:grid;justify-items:end;gap:4px" }, h("strong", { class: sp.owed > 0 ? "cc-warn" : "cc-good" }, money(sp.owed)),
-            h("button.btn.small.ghost", { type: "button", onclick: () => paymentSheet(null, sp.supplier) }, t("Pay off")))))) : h("p.cc-empty", { style: "margin:0" }, t("Supplier invoices emailed to parts@ show up here."))),
-      h("div.cc-pa-col",
-        h("span.cc-sub", t("Latest invoices and payments")),
-        rows.length ? h("table.cc-bd-table", h("tbody", rows.map(r => h("tr", { style: "cursor:pointer", onclick: () => (r.kind === "pay" ? paymentSheet(r.x) : navigate(`#/parts/${r.x.id}`)) },
-          h("td", h("span", r.text), h("span.cc-sub", `${fmtDay(r.day)} · ${r.sub}`)),
-          h("td.num", { class: r.kind === "pay" ? "cc-good" : "" }, r.kind === "pay" ? `−${money(-r.amount)}` : money(r.amount)))))) : h("p.cc-empty", { style: "margin:0" }, t("Nothing yet."))));
+            h("button.btn.small.ghost", { type: "button", onclick: () => paymentSheet(null, sp.supplier) }, t("Pay off")))))) : null),
+      h("div.cc-pa-col.wide", statement));
   }
 
   function paymentSheet(p, supplierName) {
