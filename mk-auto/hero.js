@@ -386,7 +386,7 @@
     if (!CARD || d <= 0) return;
     const DISPLAY = '"Unbounded", "Arial Black", sans-serif', MONO_F = '"JetBrains Mono", ui-monospace, monospace';
     g.textBaseline = "alphabetic";
-    const lines = ["ECU REMAPPING", "KEY PROGRAMMING", "MERCEDES CODING"];
+    const lines = ["ECU REMAPPING", "KEY PROGRAMMING", "DEALER CODING"];
     lines.forEach((s, i) => {
       g.fillStyle = "#e9eef4";
       spaced(g, [{ text: s, w: 500 }], 480, 860 + i * 58, 30, DISPLAY, 0.18, () => clamp((d - i * 0.18) / 0.6));

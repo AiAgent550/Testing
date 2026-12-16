@@ -6,7 +6,7 @@
 <title>Curve Performance Makes</title>
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <meta name="claude:viewport-fit-sides" content="cover">
-<meta name="description" content="Keys, drive authorisation, module replacement, mileage calibration and coding for Mercedes-Benz, with VW Group and BMW coming soon.">
+<meta name="description" content="Keys, drive authorisation, module replacement, mileage calibration and coding for Mercedes-Benz, VW Group and BMW.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Unbounded:wght@200;300;700&family=Manrope:wght@400;500;600&display=swap">
@@ -88,7 +88,6 @@ a { color: inherit; }
 .make-head p { margin: 0; color: var(--steel); }
 .status { display: inline-flex; align-items: center; min-height: 30px; padding: 0 16px; border-radius: 999px; border: 1px solid #2a313b; font: 300 10px/1 var(--display); letter-spacing: .26em; text-transform: uppercase; color: var(--steel); }
 .status.now { border-color: rgba(191,227,255,.55); color: var(--led); box-shadow: 0 0 18px rgba(191,227,255,.12); }
-.soon-note { max-width: 52ch; margin: 4px auto 0; color: var(--mist); font-size: 15px; text-align: center; }
 
 .group { position: relative; max-width: 900px; margin: clamp(40px, 6vw, 64px) auto 0; }
 .ghead { display: grid; justify-items: center; gap: 10px; margin-bottom: 12px; text-align: center; }
@@ -109,7 +108,6 @@ a { color: inherit; }
 .row dt { font: 300 13px/1.5 var(--display); letter-spacing: .14em; text-transform: uppercase; }
 .row dd { margin: 0; color: var(--mist); }
 .row dt.chrome, .ghead h3.chrome { background: none; color: var(--chrome); } /* wrapped lines keep an even tone */
-.soon .row dt { opacity: .78; }
 @media (max-width: 640px) { .row { grid-template-columns: 1fr; gap: 6px; text-align: center; } }
 
 .notes { position: relative; padding-block: clamp(40px, 6vw, 64px) clamp(72px, 9vw, 112px); }
@@ -169,8 +167,8 @@ body::after { content: ""; position: fixed; inset: -50%; z-index: 20; pointer-ev
   <div class="tabs">
     <div class="tablist" role="tablist" aria-label="Car makes">
       <button class="tab" role="tab" id="tab-mercedes" data-make="mercedes" aria-controls="panel-mercedes" aria-selected="false" tabindex="-1"><span class="long">Mercedes-Benz</span><span class="short">Mercedes</span><small class="on">Available now</small></button>
-      <button class="tab" role="tab" id="tab-vag" data-make="vag" aria-controls="panel-vag" aria-selected="false" tabindex="-1"><span class="long">VW Group</span><span class="short">VW Group</span><small class="">Coming soon</small></button>
-      <button class="tab" role="tab" id="tab-bmw" data-make="bmw" aria-controls="panel-bmw" aria-selected="false" tabindex="-1"><span class="long">BMW and MINI</span><span class="short">BMW</span><small class="">Coming soon</small></button>
+      <button class="tab" role="tab" id="tab-vag" data-make="vag" aria-controls="panel-vag" aria-selected="false" tabindex="-1"><span class="long">VW Group</span><span class="short">VW Group</span><small class="on">Available now</small></button>
+      <button class="tab" role="tab" id="tab-bmw" data-make="bmw" aria-controls="panel-bmw" aria-selected="false" tabindex="-1"><span class="long">BMW and MINI</span><span class="short">BMW</span><small class="on">Available now</small></button>
       <span class="glide" aria-hidden="true"></span>
     </div>
   </div>
@@ -224,13 +222,12 @@ body::after { content: ""; position: fixed; inset: -50%; z-index: 20; pointer-ev
       </section>
     </div>
   </section>
-  <section class="panel soon" role="tabpanel" id="panel-vag" aria-labelledby="tab-vag">
+  <section class="panel" role="tabpanel" id="panel-vag" aria-labelledby="tab-vag">
     <div class="wrap">
       <div class="make-head">
-        <span class="status">Coming soon</span>
+        <span class="status now">Available now</span>
         <h2 class="chrome">VW Group</h2>
         <p>Volkswagen, Audi, SEAT, Skoda and Cupra</p>
-        <p class="soon-note">Licences for these makes are on the way. Ask us now and we'll let you know as soon as your car is covered.</p>
       </div>
       <section class="group">
         <div class="ghead"><svg class="draw" viewBox="0 0 64 64" aria-hidden="true"><circle pathLength="1" cx="22" cy="32" r="10"/><path pathLength="1" style="--i:2" d="M32 32 H56 M48 32 V40 M54 32 V38"/><circle pathLength="1" style="--i:3" cx="22" cy="32" r="3" stroke="var(--led)"/></svg><h3 class="chrome">Keys and immobiliser</h3></div>
@@ -262,13 +259,12 @@ body::after { content: ""; position: fixed; inset: -50%; z-index: 20; pointer-ev
       </section>
     </div>
   </section>
-  <section class="panel soon" role="tabpanel" id="panel-bmw" aria-labelledby="tab-bmw">
+  <section class="panel" role="tabpanel" id="panel-bmw" aria-labelledby="tab-bmw">
     <div class="wrap">
       <div class="make-head">
-        <span class="status">Coming soon</span>
+        <span class="status now">Available now</span>
         <h2 class="chrome">BMW and MINI</h2>
         <p>E, F and G series</p>
-        <p class="soon-note">Licences for these makes are on the way. Ask us now and we'll let you know as soon as your car is covered.</p>
       </div>
       <section class="group">
         <div class="ghead"><svg class="draw" viewBox="0 0 64 64" aria-hidden="true"><circle pathLength="1" cx="22" cy="32" r="10"/><path pathLength="1" style="--i:2" d="M32 32 H56 M48 32 V40 M54 32 V38"/><circle pathLength="1" style="--i:3" cx="22" cy="32" r="3" stroke="var(--led)"/></svg><h3 class="chrome">Keys and immobiliser</h3></div>
