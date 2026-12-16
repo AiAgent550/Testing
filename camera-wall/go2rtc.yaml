@@ -1,0 +1,20 @@
+# go2rtc config for the camera wall.
+# Replace each line under "streams:" with your camera's address.
+# Keep the names cam1..cam4 - the viewer page looks for those names.
+#
+# Common formats (pick the one that works for your camera):
+#   rtsp://USER:PASSWORD@192.168.1.50:554/stream1
+#   rtsp://USER:PASSWORD@192.168.1.50:554/live/ch00_1
+#   onvif://USER:PASSWORD@192.168.1.50      <- go2rtc finds the video address by itself
+#
+# Not sure? Start go2rtc, open http://localhost:1984 and click "add" -> "ONVIF"
+# to scan your network for cameras.
+
+api:
+  listen: ":1984"
+
+streams:
+  cam1: rtsp://admin:password@192.168.1.101:554/stream1
+  cam2: rtsp://admin:password@192.168.1.102:554/stream1
+  cam3: rtsp://admin:password@192.168.1.103:554/stream1
+  cam4: rtsp://admin:password@192.168.1.104:554/stream1
