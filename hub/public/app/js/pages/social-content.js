@@ -1,6 +1,7 @@
 // Social content studio: posts made from a job's photos and videos, with a version for each platform to copy,
 // the media to save, and a tick for each platform once it's posted.
 import { api, chip, empty, fmtAgo, h, icon, loading, sheet, t, toast } from "../core.js";
+import { brandIcon } from "../brand-icons.js";
 
 const PLATFORMS = [
   { key: "tiktok", name: "TikTok", open: "https://www.tiktok.com/upload" },
@@ -51,7 +52,10 @@ export function contentSection() {
         postedCount(c) === PLATFORMS.length ? chip("confirmed", t("All posted")) : chip(postedCount(c) ? "queued" : "draft", t("{n} of 4 posted", { n: postedCount(c) })),
         h("span.sub", [c.job_ref, fmtAgo(c.created_at)].filter(Boolean).join(" · ")),
         c.files.length ? h("div.sub", { style: "display:flex;gap:6px;flex-wrap:wrap" }, c.files.slice(0, 5).map(f => thumb(f, 48))) : null,
-        h("div.sub", flex(...PLATFORMS.map(p => h("small", { style: `color:${c.posted[p.key] ? "var(--good, #3fb950)" : "var(--mist)"}` }, `${c.posted[p.key] ? "✓" : "○"} ${p.name}`)))),
+        h("div.sub", flex(...PLATFORMS.map(p => h("span", {
+          title: `${p.name}: ${c.posted[p.key] ? t("Posted") : t("Not posted")}`,
+          style: `position:relative;display:inline-flex;opacity:${c.posted[p.key] ? 1 : 0.35}`,
+        }, brandIcon(p.key, 22), c.posted[p.key] ? h("span", { style: "position:absolute;right:-5px;bottom:-5px;display:grid;place-items:center;width:14px;height:14px;border-radius:99px;background:#3fb950;color:#000;font-size:10px;font-weight:700" }, "✓") : null)))),
       ))));
     } catch (err) { box.replaceChildren(empty(err.message, "social")); }
   }
@@ -161,10 +165,10 @@ function openContent(c, reload) {
       posted ? t("Undo posted") : t("Mark posted"));
     return h("section.card.stack", { style: "gap:10px;padding:14px" },
       h("div", { style: "display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap" },
-        h("h3.h3", { style: "margin:0" }, p.name),
+        h("h3.h3", { style: "margin:0;display:flex;align-items:center;gap:10px" }, brandIcon(p.key, 26), p.name),
         posted ? chip("confirmed", t("Posted {when}", { when: fmtAgo(posted) })) : chip("draft", t("Not posted"))),
       ...fields,
-      flex(...copyBtns, h("a.btn.small.ghost", { href: p.open, target: "_blank", rel: "noopener" }, t("Open {app}", { app: p.name.split(" ")[0] })), toggle));
+      flex(...copyBtns, h("a.btn.small.ghost", { href: p.open, target: "_blank", rel: "noopener" }, brandIcon(p.key, 16), t("Open {app}", { app: p.name.split(" ")[0] })), toggle));
   }
 
   function draw() {

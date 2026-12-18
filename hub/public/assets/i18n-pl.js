@@ -1192,6 +1192,7 @@ export const PL = {
   "Mark posted": "Oznacz jako opublikowane",
   "Posted {when}": "Opublikowano {when}",
   "Not posted": "Nieopublikowane",
+  "Posted": "Opublikowane",
   "Open {app}": "Otwórz {app}",
   "Tap a photo or video to open it, then save it to your phone and post it with the text below.": "Dotknij zdjęcia lub filmu, żeby je otworzyć, zapisz na telefonie i opublikuj z tekstem poniżej.",
   "The photos for this post have been deleted from the job.": "Zdjęcia do tego posta zostały usunięte ze zlecenia.",

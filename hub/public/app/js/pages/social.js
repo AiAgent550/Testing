@@ -1,6 +1,7 @@
 // Social: connected accounts, recent public comments, and posting one video/photo to several accounts.
 import { api, chip, empty, field, fmtAgo, h, icon, loading, pageHead, sheet, showFieldErrors, t, toast, translatable } from "../core.js";
 import { contentSection } from "./social-content.js";
+import { brandIcon } from "../brand-icons.js";
 
 const PLATFORM = { instagram: "Instagram", facebook: "Facebook", youtube: "YouTube", tiktok: "TikTok", google: "Google" };
 const CAN_PUBLISH = new Set(["instagram", "facebook"]);
@@ -17,6 +18,7 @@ const CONNECT_ERRORS = {
   rate_limited: t("The platform is busy. Wait a few minutes and try again."),
 };
 
+const named = (platform, text, size = 18) => h("span", { style: "display:inline-flex;align-items:center;gap:8px" }, brandIcon(platform, size), text);
 const flex = (...c) => h("div", { style: "display:flex;gap:8px;flex-wrap:wrap;align-items:center" }, c);
 const errBox = () => h("p", { hidden: true, role: "alert", style: "margin:0;color:var(--bad);font-size:14px" });
 
@@ -49,7 +51,7 @@ export async function render(view, { params }) {
     accounts = data.accounts; providers = data.providers;
     const list = accounts.length
       ? h("div.list", accounts.map(a => h("div.row",
-        h("span.title", { style: "grid-column:1/-1" }, `${PLATFORM[a.platform] || a.platform} · @${a.handle}`),
+        h("span.title", { style: "grid-column:1/-1" }, named(a.platform, `${PLATFORM[a.platform] || a.platform} · @${a.handle}`, 20)),
         h("div", { style: "grid-column:1/-1" }, flex(
           a.demo ? chip("draft", t("Demo")) : null,
           a.status === "active" ? chip("confirmed", t("Connected")) : chip("failed", t("Reconnect needed")),
@@ -59,17 +61,18 @@ export async function render(view, { params }) {
       )))
       : h("p.muted", { style: "margin:0" }, t("No accounts connected yet."));
 
+    const logos = provider => (provider === "meta" ? ["instagram", "facebook"] : ["youtube"]).map(x => brandIcon(x, 16));
     const connect = (label, provider, configured, secrets) => configured
-      ? h("a.btn", { href: `/api/social/connect/${provider}/start` }, label)
+      ? h("a.btn", { href: `/api/social/connect/${provider}/start` }, ...logos(provider), label)
       : h("span", { style: "display:grid;gap:4px" },
-        h("button.btn", { type: "button", disabled: true }, label),
+        h("button.btn", { type: "button", disabled: true }, ...logos(provider), label),
         h("small.muted", t("Needs {secrets} in the Hub's settings on Cloudflare.", { secrets })));
     accountsBox.replaceChildren(
       list,
       flex(
         connect(t("Connect Instagram & Facebook"), "meta", providers.meta?.configured, "META_APP_ID + META_APP_SECRET"),
         connect(t("Connect YouTube"), "google", providers.google?.configured, "GOOGLE_CLIENT_ID + GOOGLE_CLIENT_SECRET"),
-        h("span", { style: "display:inline-flex;gap:8px;align-items:center" }, h("button.btn", { type: "button", disabled: true }, "TikTok"), chip("draft", t("Coming soon"))),
+        h("span", { style: "display:inline-flex;gap:8px;align-items:center" }, h("button.btn", { type: "button", disabled: true }, brandIcon("tiktok", 16), "TikTok"), chip("draft", t("Coming soon"))),
         providers.demo?.available ? h("button.btn.ghost", { type: "button", onclick: addDemo }, t("Add demo account")) : null,
       ),
       h("p.muted.small", { style: "margin:0" }, t("The Hub checks public comments every 10 minutes (not private messages) and flags enquiries on the Leads page.")),
@@ -98,7 +101,7 @@ export async function render(view, { params }) {
     commentsBox.replaceChildren(h("div.list", comments.map(c => h(c.lead_id ? "a.row" : "div.row", c.lead_id ? { href: "#/leads" } : {},
       h("span.title", `@${String(c.author_handle || c.author_name || t("someone")).replace(/^@/, "")}`),
       c.lead_id ? chip(c.lead_status, t("Lead · {status}", { status: t(LEAD_STATUS[c.lead_status] || c.lead_status) })) : c.triaged ? chip("draft", t("Not a lead")) : chip("queued", t("Checking")),
-      h("span.sub", `${PLATFORM[c.platform] || c.platform} · @${c.account_handle} · ${fmtAgo(c.posted_at || c.fetched_at)}`),
+      h("span.sub", named(c.platform, `${PLATFORM[c.platform] || c.platform} · @${c.account_handle} · ${fmtAgo(c.posted_at || c.fetched_at)}`, 14)),
       c.lead_id
         ? h("span.sub", { style: "color:var(--mist)" }, c.body)
         : h("div.sub", { style: "color:var(--mist)" }, translatable(c.body)),
@@ -114,7 +117,7 @@ export async function render(view, { params }) {
       chip(p.status),
       h("span.sub", `${p.media_type?.startsWith("video/") ? t("Video") : t("Photo")} · ${fmtAgo(p.created_at)}`),
       h("div.sub", { style: "display:grid;gap:6px" }, p.targets.map(target => h("div",
-        flex(h("span", `${PLATFORM[target.platform] || target.platform} @${target.handle}`), chip(target.status)),
+        flex(named(target.platform, `${PLATFORM[target.platform] || target.platform} @${target.handle}`, 16), chip(target.status)),
         target.error && target.status !== "published" ? h("small", { style: "color:var(--bad)" }, target.error) : null))),
       ["draft", "failed", "partial", "queued"].includes(p.status)
         ? h("div.sub", h("button.btn.small", { type: "button", onclick: e => publish(p.id, e.currentTarget) }, p.status === "draft" ? t("Publish") : t("Try again")))
@@ -148,7 +151,7 @@ export async function render(view, { params }) {
       const ok = CAN_PUBLISH.has(a.platform);
       return h("label", { style: "display:flex;gap:10px;align-items:center;min-height:36px" },
         h("input", { type: "checkbox", name: "account_ids", value: a.id, checked: ok, disabled: !ok }),
-        h("span", `${PLATFORM[a.platform] || a.platform} · @${a.handle}`, ok ? null : h("small.muted", ` ${t("(posting not supported yet)")}`)));
+        h("span", named(a.platform, `${PLATFORM[a.platform] || a.platform} · @${a.handle}`, 16), ok ? null : h("small.muted", ` ${t("(posting not supported yet)")}`)));
     });
     const err = errBox();
     const form = h("form.form",

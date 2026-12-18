@@ -1,6 +1,7 @@
 // Leads: enquiries spotted in public comments. Reply publicly (after checking the exact text),
 // book them in, or dismiss them.
 import { SERVICE_LABELS, api, chip, empty, field, fmtAgo, fmtDateTime, h, icon, loading, pageHead, segmented, sheet, showFieldErrors, t, tn, toast, translatable, N_ } from "../core.js";
+import { brandIcon } from "../brand-icons.js";
 
 const TABS = [["new", t("New")], ["replied", t("Replied")], ["booked", t("Booked")], ["dismissed", t("Dismissed")]];
 const PLATFORM = { instagram: "Instagram", facebook: "Facebook", youtube: "YouTube", tiktok: "TikTok", google: "Google" };
@@ -56,7 +57,7 @@ export async function render(view, { params, refreshCounts }) {
     const needsReauth = l.account_status === "needs_reauth";
     const disconnected = l.account_status === "disabled" || !l.account_status;
     const head = h("div", { style: "display:flex;justify-content:space-between;gap:10px;align-items:flex-start;flex-wrap:wrap" },
-      h("div", h("strong", PLATFORM[l.platform] || l.platform), " · ", h("span", handleOf(l)),
+      h("div", h("strong", { style: "display:inline-flex;align-items:center;gap:6px;vertical-align:middle" }, brandIcon(l.platform, 16), PLATFORM[l.platform] || l.platform), " · ", h("span", handleOf(l)),
         h("div.muted.small", `${fmtAgo(l.comment_posted_at || l.created_at)}${l.account_handle ? ` · ${t("on @{handle}", { handle: l.account_handle })}` : ""}`)),
       chip(l.status));
     const [tone, urgencyLabel] = URGENCY_TONE[l.urgency] || URGENCY_TONE.normal;
