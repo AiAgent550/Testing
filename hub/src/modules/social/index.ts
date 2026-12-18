@@ -16,6 +16,7 @@ import {
   backToApp, bouncePage, consumeState, createState, finishGoogle, finishMeta, googleAuthUrl, googleConfigured,
   metaAuthUrl, metaConfigured, notConfigured, pruneStates, type Provider,
 } from "./oauth";
+import { registerContent } from "./content";
 import { pollAll } from "./poller";
 import { publishPost, retryQueuedPosts } from "./publish";
 import { AdapterError, type PostTargetRow, type SocialAccountRow, type SocialPostRow } from "./types";
@@ -256,6 +257,7 @@ const social: Module = {
     r.post("/api/social/posts/:id/publish", publishRoute);
     r.get("/api/public/media/:token", publicMedia, "public");
     r.add("HEAD", "/api/public/media/:token", publicMedia, "public");
+    registerContent(r);
   },
   async scheduled(env) {
     await pruneStates(env).catch(err => console.error("oauth prune", err));

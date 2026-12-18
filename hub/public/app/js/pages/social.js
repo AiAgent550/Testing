@@ -1,5 +1,6 @@
 // Social: connected accounts, recent public comments, and posting one video/photo to several accounts.
 import { api, chip, empty, field, fmtAgo, h, icon, loading, pageHead, sheet, showFieldErrors, t, toast, translatable } from "../core.js";
+import { contentSection } from "./social-content.js";
 
 const PLATFORM = { instagram: "Instagram", facebook: "Facebook", youtube: "YouTube", tiktok: "TikTok", google: "Google" };
 const CAN_PUBLISH = new Set(["instagram", "facebook"]);
@@ -29,12 +30,13 @@ export async function render(view, { params }) {
   if (params.length) history.replaceState(null, "", "#/social");
 
   const accountsBox = h("div.stack"), commentsBox = h("div.stack"), postsBox = h("div.stack");
-  const newPostBtn = h("button.btn.primary", { type: "button", onclick: () => composer() }, icon("plus"), t("New post"));
+  const newPostBtn = h("button.btn", { type: "button", onclick: () => composer() }, icon("plus"), t("Upload and publish"));
   view.replaceChildren(
     pageHead("Curve Hub", t("Social"), newPostBtn),
     h("div.stack",
+      contentSection(),
       h("section.card.stack", h("h2.h2", t("Accounts")), accountsBox),
-      h("section.card.stack", h("h2.h2", t("Posts")), postsBox),
+      h("section.card.stack", h("h2.h2", t("Published from the Hub")), postsBox),
       h("section.card.stack", h("h2.h2", t("Recent comments")), commentsBox),
     ),
   );

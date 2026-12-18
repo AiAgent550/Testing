@@ -12,6 +12,7 @@ import type { Env } from "../../lib/env";
  *   invoices     - reading supplier parts invoices (PDF) into lines and prices: Claude Opus 5.5 (money, so accuracy first;
  *                  about 1-2p per invoice at low effort)
  *   writeup      - writing the labour section of an invoice (and translating Polish notes): Claude Opus 5.5
+ *   social       - social media captions from a job and its photos: Claude Sonnet 5.5 (good writing and vision, cheap enough per post)
  */
 export const AI_MODELS = {
   triage: "claude-haiku-5-5",
@@ -19,12 +20,13 @@ export const AI_MODELS = {
   translate: "claude-haiku-5-5",
   invoices: "claude-opus-5-5",
   writeup: "claude-opus-5-5",
+  social: "claude-sonnet-5-5",
 } as const;
 export type AiTask = keyof typeof AI_MODELS;
 
 // Server-side refusal fallback is available for Claude Sonnet 5.5 (default form) but not for
 // Claude Haiku 5.5; a declined Haiku request returns null and the caller's rules take over.
-const SUPPORTS_FALLBACK = new Set<string>([AI_MODELS.suggestions, AI_MODELS.invoices, AI_MODELS.writeup]);
+const SUPPORTS_FALLBACK = new Set<string>([AI_MODELS.suggestions, AI_MODELS.invoices, AI_MODELS.writeup, AI_MODELS.social]);
 
 export const aiAvailable = (env: Env) => !!env.ANTHROPIC_API_KEY;
 
@@ -39,6 +41,8 @@ export interface StructuredRequest<T extends z.ZodType> {
   maxTokens?: number;
   /** PDFs to read, sent as base64 document blocks before the prompt. */
   pdfs?: string[];
+  /** JPEG photos to look at, base64, sent as image blocks before the prompt. */
+  images?: string[];
 }
 
 export interface StructuredResult<T> {
@@ -65,9 +69,10 @@ export async function structured<T extends z.ZodType>(env: Env, req: StructuredR
       system: req.system,
       messages: [{
         role: "user",
-        content: req.pdfs?.length
+        content: req.pdfs?.length || req.images?.length
           ? [
-            ...req.pdfs.map(data => ({ type: "document" as const, source: { type: "base64" as const, media_type: "application/pdf" as const, data } })),
+            ...(req.pdfs ?? []).map(data => ({ type: "document" as const, source: { type: "base64" as const, media_type: "application/pdf" as const, data } })),
+            ...(req.images ?? []).map(data => ({ type: "image" as const, source: { type: "base64" as const, media_type: "image/jpeg" as const, data } })),
             { type: "text" as const, text: req.prompt },
           ]
           : req.prompt,
