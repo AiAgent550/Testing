@@ -9,16 +9,16 @@ const toolsOf = (s: { recommended_tools: { tool: string }[] }) => [...new Set(s.
 const ALL_TEXT = (s: object) => JSON.stringify(s).toLowerCase();
 
 describe("knowledge base", () => {
-  it("has full Mercedes coverage on Abrites and VAG/BMW as coming soon only", () => {
+  it("has full Mercedes, VW Group and BMW coverage on Abrites", () => {
     const merc = findTool("Abrites (Mercedes-Benz)")!;
     expect(merc.status).toBe("available");
     const fns = merc.functions.join(" ");
     for (const f of ["FBS3", "EIS/EZS", "ELV component fault", "FBS4 drive authorisation", "9G-Tronic", "ISM/DSM", "data transfer", "gateway", "IC204", "IC223", "Mileage calibration", "SCN", "Variant coding", "Retrofits", "ASSYST"]) {
       expect(fns).toContain(f);
     }
-    expect(findTool("Abrites VAG")!.status).toBe("coming_soon");
-    expect(findTool("Abrites BMW")!.status).toBe("coming_soon");
-    expect(AVAILABLE_TOOL_NAMES).not.toContain("Abrites (VW Group)");
+    expect(findTool("Abrites VAG")!.status).toBe("available");
+    expect(findTool("Abrites BMW")!.status).toBe("available");
+    expect(AVAILABLE_TOOL_NAMES).toEqual(expect.arrayContaining(["Abrites (VW Group)", "Abrites (BMW and MINI)"]));
     expect(AVAILABLE_TOOL_NAMES).toEqual(expect.arrayContaining(["Magic Motorsport Flex", "Transdata", "IO Terminal", "VVDI Prog", "Launch X431 IMMO", "Workshop diagnostics"]));
   });
   it("finds tools by alias regardless of case and punctuation", () => {
@@ -69,10 +69,13 @@ describe("rules fallback", () => {
     expect(toolsOf(s)).toContain("Workshop diagnostics");
     expect(ALL_TEXT(s)).toContain("illegal");
   });
-  it("VW keys -> no coming-soon Abrites, and says the job may need to wait or be referred", () => {
-    const s = rulesSuggestion({ make: "VOLKSWAGEN", model: "Golf", title: "Spare key", description: "Needs a spare key" });
-    expect(toolsOf(s).some(t => t.startsWith("Abrites"))).toBe(false);
-    expect(ALL_TEXT(s)).toMatch(/wait|referred/);
+  it("VW and BMW keys -> the Abrites licence for that make, no 'wait for the licence' caution", () => {
+    const vw = rulesSuggestion({ make: "VOLKSWAGEN", model: "Golf", title: "Spare key", description: "Needs a spare key" });
+    expect(toolsOf(vw)).toContain("Abrites (VW Group)");
+    expect(toolsOf(vw)).not.toContain("Abrites (Mercedes-Benz)");
+    expect(ALL_TEXT(vw)).not.toMatch(/wait for the licence|referred/);
+    const bmw = rulesSuggestion({ make: "BMW", model: "320d", title: "All keys lost", description: "all keys lost" });
+    expect(toolsOf(bmw)).toContain("Abrites (BMW and MINI)");
   });
   it("fault codes don't trigger coding; vague jobs fall back to a full scan with low confidence", () => {
     expect(matchRules({ title: "Check", description: "Read the fault codes please" })).not.toContain("coding");
@@ -98,13 +101,13 @@ describe("suggestion sanitiser", () => {
   const base = {
     summary: "ELV fault.", likely_causes: ["ELV motor"], steps: ["Read EIS"], cautions: [], confidence: "medium", needs_more_info: [],
   };
-  it("drops tools that aren't in the knowledge base or are coming soon, and canonicalises names", () => {
+  it("drops tools that aren't in the knowledge base or are for another make, and canonicalises names", () => {
     const s = sanitiseSuggestion({
       ...base,
       recommended_tools: [
         { tool: "abrites", function: "ESL/ELV reset", why: "Mercedes ELV" },
         { tool: "Autel IM608", function: "Keys", why: "Not ours" },
-        { tool: "Abrites (VW Group)", function: "MQB keys", why: "Coming soon" },
+        { tool: "Abrites (VW Group)", function: "MQB keys", why: "Wrong make" },
         { tool: "Launch X431 IMMO", function: "Scan", why: "Scan" },
       ],
     }, { make: "Mercedes-Benz" })!;
@@ -138,7 +141,7 @@ describe("prompt builder", () => {
   const prompt = buildPrompt(input);
 
   it("includes the vehicle, job, notes and the knowledge base", () => {
-    for (const s of ["MERCEDES-BENZ", "C 220 D", "2015", "DIESEL", "2143 cc", "WDD2050042F123456", "98000", "All keys lost", "EIS reads ok", "Abrites (Mercedes-Benz)", "COMING SOON"]) {
+    for (const s of ["MERCEDES-BENZ", "C 220 D", "2015", "DIESEL", "2143 cc", "WDD2050042F123456", "98000", "All keys lost", "EIS reads ok", "Abrites (Mercedes-Benz)", "Abrites (VW Group)"]) {
       expect(prompt).toContain(s);
     }
   });
@@ -151,8 +154,10 @@ describe("prompt builder", () => {
     expect(redactContacts("ring 01905 123456 or 07700900123")).toBe("ring [phone removed] or [phone removed]");
     expect(redactContacts("VIN WDD2050042F123456, part A0009050030")).toBe("VIN WDD2050042F123456, part A0009050030");
   });
-  it("flags coming-soon makes in the prompt", () => {
-    expect(buildPrompt({ ...input, vehicle: { ...input.vehicle, make: "BMW" } })).toContain('covered by "Abrites (BMW and MINI)", which is COMING SOON');
+  it("treats BMW as fully covered in the prompt", () => {
+    const p = buildPrompt({ ...input, vehicle: { ...input.vehicle, make: "BMW" } });
+    expect(p).not.toContain("COMING SOON");
+    expect(p).toContain("## Abrites (BMW and MINI) [AVAILABLE]");
   });
   it("system prompt carries the safety and scope rules", () => {
     for (const s of ["ONLY tools", "advisory only", "backing up the original data", "mileage reduction", "immobiliser removal", "DPF, EGR", "British English"]) {

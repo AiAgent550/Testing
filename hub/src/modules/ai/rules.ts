@@ -1,6 +1,6 @@
 // Rules-based tool suggestions: keyword matching on the job text plus the vehicle make.
 // Used when AI isn't configured or doesn't answer, so "Ask AI" always gives a useful starting point.
-import { comingSoonFor } from "./knowledge";
+import { comingSoonFor, KNOWLEDGE } from "./knowledge";
 import { sanitiseSuggestion } from "./sanitise";
 import type { Suggestion } from "./schema";
 import type { Lang } from "../../lib/env";
@@ -326,6 +326,12 @@ export function rulesSuggestion(input: RulesInput, lang: Lang = "en"): Suggestio
   const moduleWork = ids.some(id => ["akl", "keys", "eis", "cluster", "ecu", "coding", "gearbox"].includes(id));
   const cautions = pieces.flatMap(p => p.cautions);
   const more = pieces.flatMap(p => p.more);
+  // VW Group and BMW/MINI: the Abrites licence for that make covers keys, modules, clusters and coding.
+  const m = (input.make || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+  const licence = mercedes ? null : KNOWLEDGE.find(t => t.status === "available" && t.name.startsWith("Abrites") && t.makes?.some(x => m === x || m.startsWith(x)));
+  const extraTools: Tool[] = licence && moduleWork
+    ? [T(licence.name, pl ? "Klucze, wymiana modułów, liczniki i kodowanie dla tej marki" : "Keys, module replacement, clusters and coding for this make", pl ? "Pełna licencja Abrites dla tej marki" : "Full Abrites licence for this make")]
+    : [];
   if (soon && moduleWork) {
     cautions.unshift(pl
       ? `${soon.name} nie jest jeszcze dostępny, więc prace na poziomie ASO przy tej marce mogą poczekać na licencję albo trzeba je zlecić innemu specjaliście.`
@@ -346,7 +352,7 @@ export function rulesSuggestion(input: RulesInput, lang: Lang = "en"): Suggestio
   const raw: Suggestion = {
     summary,
     likely_causes: uniq(pieces.flatMap(p => p.causes)),
-    recommended_tools: pieces.flatMap(p => p.tools),
+    recommended_tools: [...extraTools, ...pieces.flatMap(p => p.tools)],
     steps: uniq(pieces.flatMap(p => p.steps)),
     cautions: uniq(cautions),
     confidence: ids.length && input.make ? "medium" : "low",
